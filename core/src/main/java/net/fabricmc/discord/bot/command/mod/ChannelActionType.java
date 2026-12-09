@@ -16,6 +16,9 @@
 
 package net.fabricmc.discord.bot.command.mod;
 
+import java.util.Collection;
+
+import it.unimi.dsi.fastutil.longs.LongList;
 import org.jetbrains.annotations.Nullable;
 
 import net.fabricmc.discord.bot.DiscordBot;
@@ -159,12 +162,12 @@ public enum ChannelActionType implements ActionType {
 	}
 
 	@Override
-	public final ActivateResult activate(Server server, long targetId, boolean isDirect, long data, @Nullable String reason, DiscordBot bot) throws DiscordException {
-		Channel channel = server.getChannel(targetId);
+	public final ActivateResult activate(Server server, ActionTarget target, long data, @Nullable String reason, DiscordBot bot) throws DiscordException {
+		Channel channel = server.getChannel(target.discordChannelId());
 
 		Long resetData = activate(server, channel, data, reason, bot);
 
-		return new ActivateResult(resetData != null, 1, resetData);
+		return new ActivateResult(resetData != null, LongList.of(channel.getId()), LongList.of(), resetData);
 	}
 
 	protected Long activate(Server server, Channel target, long data, @Nullable String reason, DiscordBot bot) throws DiscordException {
@@ -172,10 +175,10 @@ public enum ChannelActionType implements ActionType {
 	}
 
 	@Override
-	public final void deactivate(Server server, long targetId, Long resetData, @Nullable String reason, DiscordBot bot) throws DiscordException {
+	public final void deactivate(Server server, ActionTarget target, Long resetData, @Nullable String reason, DiscordBot bot) throws DiscordException {
 		if (!hasDeactivation) return;
 
-		Channel targetChannel = server.getChannel(targetId);
+		Channel targetChannel = server.getChannel(target.discordChannelId());
 
 		deactivate(server, targetChannel, resetData, reason, bot);
 	}
@@ -183,13 +186,18 @@ public enum ChannelActionType implements ActionType {
 	protected void deactivate(Server server, Channel target, Long resetData, @Nullable String reason, DiscordBot bot) throws DiscordException { }
 
 	@Override
-	public final boolean isActive(Server server, long targetId, long data, DiscordBot bot) {
-		Channel targetChannel = server.getChannel(targetId);
+	public final boolean isActive(Server server, ActionTarget target, long data, DiscordBot bot) {
+		Channel targetChannel = server.getChannel(target.discordChannelId());
 
 		return isActive(server, targetChannel, data, bot);
 	}
 
 	protected boolean isActive(Server server, Channel target, long data, DiscordBot bot) {
 		return false;
+	}
+
+	@Override
+	public ActivateResult reactivate(Server server, Collection<ActionReactivationData> actions, DiscordBot bot) throws DiscordException {
+		throw new UnsupportedOperationException();
 	}
 }

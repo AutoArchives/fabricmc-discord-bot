@@ -17,7 +17,10 @@
 package net.fabricmc.discord.bot;
 
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.BiPredicate;
 import java.util.function.ToLongFunction;
 
 import org.jetbrains.annotations.Nullable;
@@ -25,6 +28,7 @@ import org.jetbrains.annotations.Nullable;
 import net.fabricmc.discord.bot.util.DiscordUtil;
 import net.fabricmc.discord.io.Channel;
 import net.fabricmc.discord.io.DiscordException;
+import net.fabricmc.discord.io.Entity;
 import net.fabricmc.discord.io.Message;
 import net.fabricmc.discord.io.MessageAttachment;
 import net.fabricmc.discord.io.MessageReference;
@@ -42,27 +46,49 @@ public final class CachedMessage {
 		this.authorId = message.isFromWebhook() ? -1 : author.getId();
 
 		this.content = message.getContent();
+		this.editTime = message.getLastEditTime();
 		MessageReference ref = message.getReference();
 		this.reference = ref != null ? new CachedMessageReference(ref.getType(), ref.getChannelId(), ref.getMessageId()) : null;
 		this.attachments = serializeAttachments(message.getAttachments());
 		this.userMentions = serializeMentions(message.getMentionedUsers(), User::getId);
 		this.roleMentions = serializeMentions(message.getMentionedRoles(), Role::getId);
 		this.prev = null;
-		this.editTime = null;
 	}
 
-	CachedMessage(CachedMessage prev, String newContent, Instant editTime) {
-		this.id = prev.id;
-		this.type = prev.type;
-		this.channelId = prev.channelId;
-		this.authorId = prev.authorId;
-		this.content = newContent.equals(prev.content) ? prev.content : newContent;
-		this.reference = prev.reference;
-		this.attachments = prev.attachments;
-		this.userMentions = prev.userMentions;
-		this.roleMentions = prev.roleMentions;
+	CachedMessage(CachedMessage prev, Message newMessage) {
+		this.id = newMessage.getId();
+		this.type = newMessage.getType();
+		this.channelId = newMessage.getChannel().getId();
+
+		User author = newMessage.getAuthor();
+		this.authorId = newMessage.isFromWebhook() ? -1 : author.getId();
+
+		String content = newMessage.getContent();
+		this.content = content.equals(prev.content) ? prev.content : content;
+
+		this.editTime = newMessage.getLastEditTime();
+
+		MessageReference ref = newMessage.getReference();
+		CachedMessageReference refObj;
+
+		if (ref == null) {
+			refObj = null;
+		} else if (prev.reference != null && prev.reference.isSameAs(ref)) {
+			refObj = prev.reference;
+		} else {
+			refObj = new CachedMessageReference(ref.getType(), ref.getChannelId(), ref.getMessageId());
+		}
+
+		this.reference = refObj;
+
+		List<? extends MessageAttachment> attachments = newMessage.getAttachments();
+		this.attachments = compareArrayWithList(prev.attachments, attachments, (a, b) -> a.isSameAs(b)) ? prev.attachments : serializeAttachments(attachments);
+		List<? extends User> mentionedUsers = newMessage.getMentionedUsers();
+		this.userMentions = compareEntityArrayWithList(prev.userMentions, mentionedUsers) ? prev.getUserMentions() : serializeMentions(mentionedUsers, User::getId);
+		List<? extends Role> mentionedRoles = newMessage.getMentionedRoles();
+		this.roleMentions = compareEntityArrayWithList(prev.roleMentions, mentionedRoles) ? prev.getRoleMentions() : serializeMentions(mentionedRoles, Role::getId);
+
 		this.prev = prev;
-		this.editTime = editTime;
 	}
 
 	private static CachedMessageAttachment[] serializeAttachments(List<? extends MessageAttachment> list) {
@@ -89,6 +115,30 @@ public final class CachedMessage {
 		}
 
 		return ret;
+	}
+
+	private static <T, U> boolean compareArrayWithList(T[] array, List<U> list, BiPredicate<T, U> comparator) {
+		int size = array.length;
+		if (list.size() != size) return false;
+		if (size == 0) return true;
+
+		for (int i = 0; i < size; i++) {
+			if (!comparator.test(array[i], list.get(i))) return false;
+		}
+
+		return true;
+	}
+
+	private static boolean compareEntityArrayWithList(long[] array, List<? extends Entity> list) {
+		int size = array.length;
+		if (list.size() != size) return false;
+		if (size == 0) return true;
+
+		for (int i = 0; i < size; i++) {
+			if (array[i] != list.get(i).getId()) return false;
+		}
+
+		return true;
 	}
 
 	public long getId() {
@@ -139,6 +189,14 @@ public final class CachedMessage {
 		return deleted;
 	}
 
+	public @Nullable CachedMessage getPrev() {
+		return prev;
+	}
+
+	public @Nullable Instant getEditTime() {
+		return editTime;
+	}
+
 	void setDeleted() {
 		deleted = true;
 	}
@@ -169,7 +227,25 @@ public final class CachedMessage {
 		return Long.compareUnsigned(id >>> 22, o.id >>> 22);
 	}
 
-	public record CachedMessageReference(MessageReference.Type type, long channelId, long  messageId) { }
+	public boolean isSameAs(CachedMessage o) {
+		return id == o.id
+				&& type == o.type
+				&& channelId == o.channelId
+				&& authorId == o.authorId
+				&& Objects.equals(content, o.content)
+				&& Objects.equals(reference, o.reference)
+				&& Arrays.equals(attachments, o.attachments)
+				&& Arrays.equals(userMentions, o.userMentions)
+				&& Arrays.equals(roleMentions, o.roleMentions);
+	}
+
+	public record CachedMessageReference(MessageReference.Type type, long channelId, long  messageId) {
+		public boolean isSameAs(MessageReference o) {
+			return type == o.getType()
+					&& channelId == o.getChannelId()
+					&& messageId == o.getMessageId();
+		}
+	}
 
 	private static final CachedMessageAttachment[] emptyAttachments = new CachedMessageAttachment[0];
 	private static final long[] emptyMentions = new long[0];
@@ -179,6 +255,7 @@ public final class CachedMessage {
 	private final long channelId;
 	private final long authorId;
 	private final String content;
+	private final Instant editTime;
 	private final CachedMessageReference reference;
 	private final CachedMessageAttachment[] attachments;
 	private final long[] userMentions;
@@ -186,5 +263,4 @@ public final class CachedMessage {
 	private volatile boolean deleted;
 
 	final CachedMessage prev;
-	final Instant editTime;
 }

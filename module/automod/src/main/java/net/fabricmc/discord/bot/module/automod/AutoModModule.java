@@ -28,6 +28,7 @@ import net.fabricmc.discord.bot.CachedMessage;
 import net.fabricmc.discord.bot.DiscordBot;
 import net.fabricmc.discord.bot.MessageIndex.MessageCreateHandler;
 import net.fabricmc.discord.bot.Module;
+import net.fabricmc.discord.bot.command.mod.ActionTarget;
 import net.fabricmc.discord.bot.command.mod.ActionUtil;
 import net.fabricmc.discord.bot.command.mod.ActionUtil.UserMessageAction;
 import net.fabricmc.discord.bot.command.mod.UserActionType;
@@ -151,7 +152,7 @@ public final class AutoModModule implements Module, MessageCreateHandler {
 
 			int userId = bot.getUserHandler().getUserId(message.getAuthorDiscordId());
 
-			ActionUtil.applyUserAction(UserActionType.DELETE_MESSAGE, 0, userId, null,
+			ActionUtil.applyUserAction(UserActionType.DELETE_MESSAGE, 0, ActionTarget.ofUser(userId), null,
 					"off-topic message in <#%d> detected, %s".formatted(channel.getId(), bot.getConfigEntry(reasonKey)),
 					message, UserMessageAction.DELETE,
 					true, "(reply to %d)".formatted(refMsg.getId()),

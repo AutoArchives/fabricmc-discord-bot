@@ -24,6 +24,7 @@ import com.google.gson.stream.JsonReader;
 
 import net.fabricmc.discord.bot.DiscordBot;
 import net.fabricmc.discord.bot.UserHandler;
+import net.fabricmc.discord.bot.command.mod.ActionTarget;
 import net.fabricmc.discord.bot.command.mod.ActionUtil;
 import net.fabricmc.discord.bot.command.mod.ActionUtil.UserMessageAction;
 import net.fabricmc.discord.bot.command.mod.UserActionType;
@@ -104,7 +105,7 @@ public enum FilterAction {
 				}
 			}
 
-			ActionUtil.applyUserAction(actionType, actionData, userId, duration, "auto-mod filter %d hit".formatted(filter.id()),
+			ActionUtil.applyUserAction(actionType, actionData, ActionTarget.ofUser(userId), duration, "auto-mod filter %d hit".formatted(filter.id()),
 					bot.getMessageIndex().get(message), messageAction,
 					true, "(group %s, type %s, pattern `%s`)".formatted(filterData.groupName(), filter.type().id, filter.pattern()),
 					bot, server, null, bot.getUserHandler().getBotDiscordUser(server), bot.getUserHandler().getBotUserId());

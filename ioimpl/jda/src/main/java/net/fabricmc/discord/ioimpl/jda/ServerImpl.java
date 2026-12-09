@@ -16,22 +16,28 @@
 
 package net.fabricmc.discord.ioimpl.jda;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 
 import net.dv8tion.jda.api.audit.ActionType;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.ISnowflake;
 import net.dv8tion.jda.api.entities.UserSnowflake;
+import net.dv8tion.jda.api.entities.channel.concrete.ThreadChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
 import net.dv8tion.jda.api.exceptions.ErrorResponseException;
 import net.dv8tion.jda.api.requests.ErrorResponse;
 
+import net.fabricmc.discord.io.DiscordException;
 import net.fabricmc.discord.io.DiscordImplUtil;
 import net.fabricmc.discord.io.Emoji;
+import net.fabricmc.discord.io.InvalidUserException;
 import net.fabricmc.discord.io.Server;
 import net.fabricmc.discord.io.Wrapper;
 
@@ -77,7 +83,7 @@ public class ServerImpl implements Server {
 
 		for (GuildChannel channel : res) {
 			if (nameFilter.test(channel.getName())) {
-				ret.add(ChannelImpl.wrap(channel, discord, ServerImpl.this));
+				ret.add(ChannelImpl.wrap(channel, discord, this));
 			}
 		}
 
@@ -85,8 +91,31 @@ public class ServerImpl implements Server {
 	}
 
 	@Override
+	public List<ChannelImpl> getThreads() {
+		List<ThreadChannel> res = wrapped.getThreadChannels();
+		if (res.isEmpty()) return Collections.emptyList();
+
+		List<ChannelImpl> ret = new ArrayList<>(res.size());
+
+		for (ThreadChannel c : res) {
+			ret.add(ChannelImpl.wrap(c, discord, this));
+		}
+
+		return ret;
+	}
+
+	@Override
 	public MemberImpl getMember(long id) {
-		return MemberImpl.wrap(wrapped.getMemberById(id), null, this);
+		try {
+			return MemberImpl.wrap(wrapped.isLoaded() ? wrapped.getMemberById(id) : wrapped.retrieveMemberById(id).complete(), null, this);
+		} catch (ErrorResponseException e) {
+			if (e.getErrorResponse() == ErrorResponse.UNKNOWN_MEMBER
+					|| e.getErrorResponse() == ErrorResponse.UNKNOWN_USER) {
+				return null;
+			} else {
+				throw e;
+			}
+		}
 	}
 
 	@Override
@@ -96,25 +125,19 @@ public class ServerImpl implements Server {
 
 	@Override
 	public Collection<MemberImpl> getMembers() {
-		return DiscordImplUtil.wrap(wrapped.getMembers(), r -> MemberImpl.wrap(r, null, this));
+		return DiscordImplUtil.wrap(wrapped.loadMembers().get(), r -> MemberImpl.wrap(r, null, this));
 	}
 
 	@Override
 	public Collection<MemberImpl> getMembersFiltered(Predicate<String> nameFilter, boolean testServerNick, boolean testGlobalNick, boolean testUsername) {
-		Collection<net.dv8tion.jda.api.entities.Member> res = wrapped.getMembers();
-		List<MemberImpl> ret = new ArrayList<>(5);
-
-		for (net.dv8tion.jda.api.entities.Member member : res) {
+		return DiscordImplUtil.wrap(wrapped.findMembers(m -> {
 			String name;
 
-			if (testServerNick && (name = member.getNickname()) != null && nameFilter.test(name)
-					|| testGlobalNick && (name = member.getUser().getGlobalName()) != null && nameFilter.test(name)
-					|| testUsername && nameFilter.test(member.getUser().getName())) {
-				ret.add(MemberImpl.wrap(member, null, this));
-			}
-		}
-
-		return ret;
+			return testServerNick && (name = m.getNickname()) != null && nameFilter.test(name)
+					|| testGlobalNick && (name = m.getUser().getGlobalName()) != null && nameFilter.test(name)
+					|| testUsername && nameFilter.test(m.getUser().getName());
+		}).get(),
+				r -> MemberImpl.wrap(r, null, this));
 	}
 
 	@Override
@@ -157,8 +180,34 @@ public class ServerImpl implements Server {
 	}
 
 	@Override
-	public void unban(long userId, String reason) {
-		wrapped.unban(UserSnowflake.fromId(userId)).reason(reason).complete();
+	public List<Ban> getBans() {
+		List<Ban> ret = new ArrayList<>();
+
+		for (Guild.Ban ban : wrapped.retrieveBanList()) {
+			ret.add(new Ban(this, UserImpl.wrap(ban.getUser(), discord), ban.getReason()));
+		}
+
+		return ret;
+	}
+
+	@Override
+	public void ban(long userId, Duration messageDeleteionTimeframe, String reason) throws InvalidUserException, DiscordException {
+		try {
+			wrapped.ban(UserSnowflake.fromId(userId), (int) Math.min(Integer.MAX_VALUE, messageDeleteionTimeframe.getSeconds()), TimeUnit.SECONDS).reason(reason).complete();
+		} catch (ErrorResponseException e) {
+			if (e.getErrorResponse() == ErrorResponse.UNKNOWN_USER) throw new InvalidUserException(userId);
+			throw DiscordProviderImpl.wrapException(e);
+		}
+	}
+
+	@Override
+	public void unban(long userId, String reason) throws InvalidUserException, DiscordException {
+		try {
+			wrapped.unban(UserSnowflake.fromId(userId)).reason(reason).complete();
+		} catch (ErrorResponseException e) {
+			if (e.getErrorResponse() == ErrorResponse.UNKNOWN_USER) throw new InvalidUserException(userId);
+			throw DiscordProviderImpl.wrapException(e);
+		}
 	}
 
 	@Override

@@ -18,16 +18,20 @@ package net.fabricmc.discord.ioimpl.javacord;
 
 import static net.fabricmc.discord.ioimpl.javacord.DiscordProviderImpl.join;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Predicate;
 
 import org.javacord.api.entity.DiscordEntity;
 import org.javacord.api.entity.auditlog.AuditLogActionType;
 import org.javacord.api.entity.auditlog.AuditLogEntryTarget;
 import org.javacord.api.entity.channel.ServerChannel;
+import org.javacord.api.entity.channel.ServerThreadChannel;
 import org.javacord.api.exception.DiscordException;
 import org.javacord.api.exception.NotFoundException;
 
@@ -78,8 +82,22 @@ public class ServerImpl implements Server {
 
 		for (ServerChannel channel : res) {
 			if (nameFilter.test(channel.getName())) {
-				ret.add(ChannelImpl.wrap(channel, discord, ServerImpl.this));
+				ret.add(ChannelImpl.wrap(channel, discord, this));
 			}
+		}
+
+		return ret;
+	}
+
+	@Override
+	public List<ChannelImpl> getThreads() {
+		List<ServerThreadChannel> res = wrapped.getThreadChannels();
+		if (res.isEmpty()) return Collections.emptyList();
+
+		List<ChannelImpl> ret = new ArrayList<>(res.size());
+
+		for (ServerThreadChannel c : res) {
+			ret.add(ChannelImpl.wrap(c, discord, this));
 		}
 
 		return ret;
@@ -159,6 +177,23 @@ public class ServerImpl implements Server {
 		}
 
 		return new Ban(this, UserImpl.wrap(res.getUser(), discord), res.getReason().orElse(null));
+	}
+
+	@Override
+	public List<Ban> getBans() {
+		Set<org.javacord.api.entity.server.Ban> res = wrapped.getBans().join();
+		List<Ban> ret = new ArrayList<>(res.size());
+
+		for (org.javacord.api.entity.server.Ban ban : res) {
+			ret.add(new Ban(this, UserImpl.wrap(ban.getUser(), discord), ban.getReason().orElse(null)));
+		}
+
+		return ret;
+	}
+
+	@Override
+	public void ban(long userId, Duration messageDeleteionTimeframe, String reason) {
+		wrapped.banUser(userId, messageDeleteionTimeframe, reason).join();
 	}
 
 	@Override

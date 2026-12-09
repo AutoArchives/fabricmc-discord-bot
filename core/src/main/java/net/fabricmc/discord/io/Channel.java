@@ -105,4 +105,6 @@ public interface Channel extends Entity, MessageTarget {
 
 	int getSlowmodeDelaySeconds();
 	void setSlowmodeDelaySeconds(int delaySec, String reason);
+
+	List<? extends Channel> getThreads();
 }

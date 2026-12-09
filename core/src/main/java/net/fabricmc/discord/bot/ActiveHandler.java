@@ -68,7 +68,7 @@ public final class ActiveHandler {
 
 		if (!activeRef.compareAndSet(false, true)) return;
 
-		LOGGER.info("Server ready");
+		LOGGER.info("Server ready, member cache {}", server.hasAllMembersInCache() ? "ready" : "unavailable");
 
 		long lastActive = lastActiveTime;
 		readyHandlers.forEach(h -> h.onReady(server, lastActive));

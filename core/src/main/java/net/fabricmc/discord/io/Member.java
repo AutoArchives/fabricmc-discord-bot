@@ -77,6 +77,6 @@ public interface Member extends Entity {
 	default boolean hasPermission(Channel channel, Permission perm)  { return getPermissions(channel).contains(perm); }
 	Set<Permission> getPermissions(Channel channel);
 
-	void kick(String reason);
-	void ban(Duration messageDeleteionTimeframe, String reason);
+	void kick(String reason) throws InvalidMemberException;
+	void ban(Duration messageDeleteionTimeframe, String reason) throws InvalidUserException, DiscordException;
 }

@@ -17,17 +17,26 @@
 package net.fabricmc.discord.bot;
 
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import net.fabricmc.discord.bot.command.mod.ActionTarget;
+import net.fabricmc.discord.bot.command.mod.ActionType;
+import net.fabricmc.discord.bot.command.mod.ActionType.ActionReactivationData;
 import net.fabricmc.discord.bot.command.mod.ActionUtil;
 import net.fabricmc.discord.bot.command.mod.ActionUtil.UserMessageAction;
 import net.fabricmc.discord.bot.command.mod.UserActionType;
@@ -77,17 +86,54 @@ public final class ActionSyncHandler implements MemberJoinHandler, MemberBanHand
 		this.server = server;
 
 		try {
+			long startTime = System.nanoTime();
 			long time = System.currentTimeMillis();
 			Collection<ActiveActionEntry> activeActions = ActionQueries.getActiveActions(bot.getDatabase());
+			Map<ActionType, List<ActionReactivationData>> groupedActions = new IdentityHashMap<>();
 
 			for (ActiveActionEntry action : activeActions) {
 				if (action.expirationTime() < 0 || action.expirationTime() > time) {
+					List<ActionReactivationData> typeActions = groupedActions.computeIfAbsent(action.type(), ignore -> new ArrayList<>());
+					long data = action.data() != null ? action.data().data() : 0;
+					typeActions.add(new ActionReactivationData(action.targetDiscordId(), data, action.reason()));
+				}
+			}
+
+			int count = 0;
+			LongList invalidTargetDiscordIds = new LongArrayList();
+
+			for (Map.Entry<ActionType, List<ActionReactivationData>> entry : groupedActions.entrySet()) {
+				/*for (ActiveActionEntry action : entries.getValue()) {
 					try {
-						action.type().activate(server, action.targetId(), true, action.data() != null ? action.data().data() : 0, action.reason(), bot);
+						ActivateResult res = action.type().activate(server, action.targetDiscordId(), true, , action.reason(), bot);
+
+						invalidTargetDiscordIds.addAll(res.invalidTargetDiscordIds());
+						count++;
 					} catch (Exception e) {
 						LOGGER.warn("Error re-activating action on ready", e);
 					}
+				}*/
+
+				try {
+					entry.getKey().reactivate(server, entry.getValue(), bot);
+				} catch (Exception e) {
+					LOGGER.warn("Error re-activating action on ready", e);
 				}
+			}
+
+			if (!groupedActions.isEmpty()) {
+				LOGGER.debug("re-activated {} / {} actions in {}s: {}",
+						count,
+						groupedActions.values().stream().mapToInt(Collection::size).sum(),
+						Math.round((System.nanoTime() - startTime) * 1e-9),
+						groupedActions.entrySet().stream()
+						.sorted(Comparator.<Map.Entry<ActionType, List<ActionReactivationData>>>comparingInt(e -> e.getValue().size()).reversed())
+						.map(e -> String.format("%d*%s", e.getValue().size(), e.getKey().getId()))
+						.collect(Collectors.joining(", ")));
+			}
+
+			if (!invalidTargetDiscordIds.isEmpty()) {
+				LOGGER.debug("invalid discord user ids: {}", invalidTargetDiscordIds.longStream().mapToObj(Long::toString).collect(Collectors.joining(", ")));
 			}
 		} catch (SQLException e) {
 			// TODO Auto-generated catch block
@@ -202,7 +248,7 @@ public final class ActionSyncHandler implements MemberJoinHandler, MemberBanHand
 				for (ActiveActionEntry action : actions) {
 					if (action.expirationTime() < 0 || action.expirationTime() > time) {
 						try {
-							action.type().activate(server, member.getId(), true, action.data() != null ? action.data().data() : 0, action.reason(), bot);
+							action.type().activate(server, ActionTarget.ofDiscordUser(member.getId()), action.data() != null ? action.data().data() : 0, action.reason(), bot);
 						} catch (Exception e) {
 							LOGGER.warn("Error re-activating action on join", e);
 						}
@@ -308,7 +354,7 @@ public final class ActionSyncHandler implements MemberJoinHandler, MemberBanHand
 				int actorUserId = actor != null ? bot.getUserHandler().getUserId(actor.getId()) : bot.getUserHandler().getBotUserId();
 				reason = reason != null ? "discord import: ".concat(reason) : "discord import";
 
-				ActionUtil.applyUserAction(UserActionType.BAN, 0, targetUserId, "permanent", reason,
+				ActionUtil.applyUserAction(UserActionType.BAN, 0, ActionTarget.ofUser(targetUserId), "permanent", reason,
 						null, UserMessageAction.NONE,
 						false, null,
 						bot, server, null, actor, actorUserId);

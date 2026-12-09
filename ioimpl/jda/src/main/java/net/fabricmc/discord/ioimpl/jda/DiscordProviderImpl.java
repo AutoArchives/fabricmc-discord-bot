@@ -52,12 +52,14 @@ import net.dv8tion.jda.api.events.message.react.MessageReactionAddEvent;
 import net.dv8tion.jda.api.events.session.GenericSessionEvent;
 import net.dv8tion.jda.api.events.session.SessionState;
 import net.dv8tion.jda.api.events.user.update.UserUpdateNameEvent;
+import net.dv8tion.jda.api.exceptions.ErrorResponseException;
 import net.dv8tion.jda.api.hooks.EventListener;
 import net.dv8tion.jda.api.requests.GatewayIntent;
 import net.dv8tion.jda.api.requests.RestAction;
 
 import net.fabricmc.discord.io.Discord;
 import net.fabricmc.discord.io.DiscordBuilder.DiscordConfig;
+import net.fabricmc.discord.io.DiscordException;
 import net.fabricmc.discord.io.DiscordProvider;
 import net.fabricmc.discord.io.GlobalEventHolder;
 import net.fabricmc.discord.io.GlobalEventHolder.ChannelCreateHandler;
@@ -288,7 +290,12 @@ public class DiscordProviderImpl implements DiscordProvider {
 
 				Future<T> res = action.submit();
 
-				return timeoutSec > 0 ? res.get(timeoutSec + 5, TimeUnit.SECONDS) : res.get(); // use future timeout if the rest action timeout is unreliable
+				if (timeoutSec > 0) {
+					// use additional future timeout since the rest action timeout may be unreliable
+					return res.get(timeoutSec + 5, TimeUnit.SECONDS);
+				} else {
+					return res.get();
+				}
 			} catch (ExecutionException | TimeoutException e) {
 				if (++attempt < maxAttempts && isTimeout(e)) {
 					continue attemptLoop;
@@ -316,5 +323,9 @@ public class DiscordProviderImpl implements DiscordProvider {
 		}
 
 		return false;
+	}
+
+	static DiscordException wrapException(ErrorResponseException exc) {
+		return new DiscordException(exc.getErrorCode(), exc.getMeaning(), exc);
 	}
 }

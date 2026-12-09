@@ -16,6 +16,9 @@
  --x[=a]: position independent flag x, optionally with value a
 ```"
 		},
+		"privacy": {
+			"short": "Show reference to the bot's privacy policy"
+		},
 		"config": {
 			"short": "Change DB-backed config settings"
 		},

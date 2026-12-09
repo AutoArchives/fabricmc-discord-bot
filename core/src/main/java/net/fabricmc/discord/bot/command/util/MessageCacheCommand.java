@@ -16,6 +16,7 @@
 
 package net.fabricmc.discord.bot.command.util;
 
+import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -53,7 +54,7 @@ public final class MessageCacheCommand extends Command {
 
 	@Override
 	public String usage() {
-		return "list <user/channel> | (get|show) <id> | stats";
+		return "list <user/channel> | (get|show) <id> [--prev=<n>] | stats";
 	}
 
 	@Override
@@ -135,6 +136,18 @@ public final class MessageCacheCommand extends Command {
 		case "get":
 		case "show": {
 			CachedMessage message = getMessage(context, arguments.get("id"), true);
+
+			String prevStr = arguments.get("prev");
+
+			if (prevStr != null) {
+				int prev = Integer.parseInt(prevStr);
+
+				while (prev > 0 && message.getPrev() != null) {
+					message = message.getPrev();
+					prev--;
+				}
+			}
+
 			StringBuilder attachmentsSuffix = new StringBuilder();
 
 			for (CachedMessageAttachment attachment : message.getAttachments()) {
@@ -145,13 +158,16 @@ public final class MessageCacheCommand extends Command {
 						(attachment.hasDataCached() ? ", cached" : "")));
 			}
 
+			Instant editTime = message.getEditTime();
+
 			context.send(new MessageEmbed.Builder()
 					.title("Message %d details".formatted(message.getId()))
-					.description(String.format("**User %d:** %s\n**Channel:** <#%d>\n**Creation:** %s\n**Status:** %s\n**Content:**%s\n**Attachments:** %d%s",
+					.description(String.format("**User %d:** %s\n**Channel:** <#%d>\n**Creation:** %s\n**Last Edit:** %s\n**Status:** %s\n**Content:**%s\n**Attachments:** %d%s",
 							context.bot().getUserHandler().getUserId(message.getAuthorDiscordId()),
 							context.bot().getUserHandler().formatDiscordUser(message.getAuthorDiscordId(), context.server()),
 							message.getChannelId(),
 							FormatUtil.dateTimeFormatter.format(message.getCreationTime()),
+							(editTime != null ? FormatUtil.dateTimeFormatter.format(editTime) : "-"),
 							(message.isDeleted() ? "deleted" : "normal"),
 							FormatUtil.escape(FormatUtil.truncateMessage(message.getContent(), 600), OutputType.CODE, true),
 							message.getAttachments().length,

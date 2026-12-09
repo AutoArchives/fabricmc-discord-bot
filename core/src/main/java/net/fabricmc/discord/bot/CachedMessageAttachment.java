@@ -131,6 +131,31 @@ public final class CachedMessageAttachment {
 		}
 	}
 
+	public boolean isSameAs(MessageAttachment o) {
+		return id == o.getId()
+				&& url.equals(o.getUrl().toString())
+				&& fileName.equals(o.getFileName())
+				&& approximateSize == o.getSize();
+	}
+
+	@Override
+	public boolean equals(Object obj) {
+		if (!(obj instanceof CachedMessageAttachment)) return false;
+
+		CachedMessageAttachment o = (CachedMessageAttachment) obj;
+		int size = this.size;
+		int oSize = o.size;
+		byte[] data = this.data;
+		byte[] oData = o.data;
+
+		return id == o.id
+				&& url.equals(o.url)
+				&& fileName.equals(o.fileName)
+				&& approximateSize == o.approximateSize
+				&& (size == oSize || size < 0 || oSize < 0)
+				&& (data == null || oData == null || Arrays.equals(data, oData));
+	}
+
 	private static final int SIZE_TOLERANCE = 128;
 
 	private final long id;

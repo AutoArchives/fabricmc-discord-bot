@@ -17,7 +17,6 @@
 package net.fabricmc.discord.bot;
 
 import java.lang.ref.WeakReference;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -64,6 +63,7 @@ MessageCreateHandler, MessageDeleteHandler, MessageEditHandler {
 
 	private final DiscordBot bot;
 	private final List<MessageCreateHandler> createHandlers = new CopyOnWriteArrayList<>();
+	private final List<MessageEditHandler> editHandlers = new CopyOnWriteArrayList<>();
 	private final List<MessageDeleteHandler> deleteHandlers = new CopyOnWriteArrayList<>();
 	// channel id -> cache
 	private final Long2ObjectMap<ChannelMessageCache> channelCaches = new Long2ObjectOpenHashMap<>();
@@ -81,6 +81,10 @@ MessageCreateHandler, MessageDeleteHandler, MessageEditHandler {
 
 	public void registerCreateHandler(MessageCreateHandler handler) {
 		createHandlers.add(handler);
+	}
+
+	public void registerEditHandler(MessageEditHandler handler) {
+		editHandlers.add(handler);
 	}
 
 	public void registerDeleteHandler(MessageDeleteHandler handler) {
@@ -300,14 +304,16 @@ MessageCreateHandler, MessageDeleteHandler, MessageEditHandler {
 
 				LongList invalidChannels = new LongArrayList();
 				Set<Channel> extraChannels = new HashSet<>(getCachedChannels());
-				List<? extends Channel> channels = DiscordUtil.getTextChannels(server);
+				List<? extends Channel> channels = DiscordUtil.getTextChannels(server, true);
 				int finished = 0;
+				int threads = 0;
 				long lastTime = startTime;
 
 				for (Channel channel : channels) {
 					if (isValidChannel(channel)) {
 						initChannel(channel);
 						extraChannels.remove(channel);
+						if (channel.getType().thread) threads++;
 					} else {
 						invalidChannels.add(channel.getId());
 					}
@@ -337,8 +343,9 @@ MessageCreateHandler, MessageDeleteHandler, MessageEditHandler {
 
 				long endTime = System.nanoTime();
 
-				LOGGER.info("Message index initialized for {} channels in {} ms",
+				LOGGER.info("Message index initialized for {} channels (including {} threads) in {} ms",
 						channels.size(),
+						threads,
 						String.format("%.2f", (endTime - startTime) * 1e-6));
 
 				initialized = true;
@@ -428,12 +435,22 @@ MessageCreateHandler, MessageDeleteHandler, MessageEditHandler {
 
 	@Override
 	public void onMessageCreate(Message message) {
-		LOGGER.debug("Received message {} on channel {}", message.getId(), message.getChannel().getId());
+		LOGGER.trace("Received message {} by {} on channel {}", message.getId(), message.getAuthor() != null ? message.getAuthor().getId() : -1, message.getChannel().getId());
+
 		if (message.isFromWebhook()) return;
 
 		Server server = message.getChannel().getServer();
 		if (server == null) return;
 
+		CachedMessage msg = handleMessageCreate(message);
+		if (msg == null) return;
+
+		for (MessageCreateHandler handler : createHandlers) {
+			handler.onMessageCreated(msg, server);
+		}
+	}
+
+	private CachedMessage handleMessageCreate(Message message) {
 		Channel channel = message.getChannel();
 		ChannelMessageCache cache = getCache(channel, false);
 
@@ -448,20 +465,46 @@ MessageCreateHandler, MessageDeleteHandler, MessageEditHandler {
 			cache.add(msg);
 		}
 
-		for (MessageCreateHandler handler : createHandlers) {
-			handler.onMessageCreated(msg, server);
-		}
+		return msg;
 	}
 
 	@Override
 	public void onMessageEdit(Message message) {
+		if (message.isFromWebhook()) return;
+
+		Server server = message.getChannel().getServer();
+		if (server == null) return;
+
 		ChannelMessageCache cache = getCache(message.getChannel(), false);
-		if (cache == null) return;
+		CachedMessage prevMsg;
+		CachedMessage newMsg;
 
-		Instant time = Instant.now();
+		if (cache == null) {
+			prevMsg = null;
+			newMsg = handleMessageCreate(message);
+		} else {
+			long id = message.getId();
 
-		synchronized (cache) {
-			cache.update(message.getId(), message.getContent(), time);
+			synchronized (cache) {
+				prevMsg = cache.get(id);
+
+				if (prevMsg == null) {
+					prevMsg = null;
+					newMsg = handleMessageCreate(message);
+				} else {
+					newMsg = new CachedMessage(prevMsg, message);
+
+					if (newMsg.isSameAs(prevMsg)) {
+						return;
+					}
+
+					cache.update(newMsg);
+				}
+			}
+		}
+
+		for (MessageEditHandler handler : editHandlers) {
+			handler.onMessageEdited(prevMsg, newMsg, server);
 		}
 	}
 
@@ -593,23 +636,19 @@ MessageCreateHandler, MessageDeleteHandler, MessageEditHandler {
 			return true;
 		}
 
-		boolean update(long id, String newContent, Instant editTime) {
+		boolean update(CachedMessage newMessage) {
+			long id = newMessage.getId();
 			Integer pos = index.get(id);
-			if (pos < 0) return false;
 
-			CachedMessage prev = messages[pos];
-
-			if (prev.getContent().equals(newContent)) {
-				return false;
+			if (pos < 0) {
+				return add(newMessage);
 			}
-
-			CachedMessage updated = new CachedMessage(prev, newContent, editTime);
 
 			synchronized (globalIndex) {
-				globalIndex.put(id, updated);
+				globalIndex.put(id, newMessage);
 			}
 
-			messages[pos] = updated;
+			messages[pos] = newMessage;
 
 			return true;
 		}
@@ -664,6 +703,10 @@ MessageCreateHandler, MessageDeleteHandler, MessageEditHandler {
 
 	public interface MessageCreateHandler {
 		void onMessageCreated(CachedMessage message, Server server);
+	}
+
+	public interface MessageEditHandler {
+		void onMessageEdited(CachedMessage oldMessage, CachedMessage newMessage, Server server);
 	}
 
 	public interface MessageDeleteHandler {

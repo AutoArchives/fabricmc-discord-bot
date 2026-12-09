@@ -91,7 +91,7 @@ public final class NickCommand extends Command {
 		// announce action
 
 		ActionUtil.announceAction(entry.type(), false, "", "from %s to %s".formatted(oldNick, newNick),
-				targetUserId, entry.creationTime(), entry.expirationTime(), entry.reason(),
+				ActionTarget.ofUser(targetUserId), entry.creationTime(), entry.expirationTime(), entry.reason(),
 				entry.id(), null,
 				context.bot(), context.server(), context.channel(), context.user(),
 				true, false, null);

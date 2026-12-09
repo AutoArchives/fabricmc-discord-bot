@@ -20,23 +20,47 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.Collection;
 import java.util.List;
 
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
 
 import net.fabricmc.discord.bot.DiscordBot;
+import net.fabricmc.discord.bot.command.mod.ActionTarget.Type;
 import net.fabricmc.discord.bot.database.query.ActionQueries;
 import net.fabricmc.discord.io.DiscordException;
+import net.fabricmc.discord.io.InvalidMemberException;
+import net.fabricmc.discord.io.InvalidUserException;
 import net.fabricmc.discord.io.Member;
-import net.fabricmc.discord.io.NotFoundException;
 import net.fabricmc.discord.io.Server;
+import net.fabricmc.discord.io.Server.Ban;
 
 public enum UserActionType implements ActionType {
-	BAN("ban", true, true, true, false) {
+	BAN("ban", true, false, true, true, false) {
 		@Override
-		protected void activate(Server server, Member target, @Nullable String reason, DiscordBot bot) throws DiscordException {
-			if (!NOP_MODE) target.ban(Duration.ZERO, reason);
+		protected void activate(Server server, @Nullable Member target, long targetDiscordUserId, @Nullable String reason, DiscordBot bot) throws DiscordException {
+			if (NOP_MODE) return;
+
+			try {
+				server.ban(targetDiscordUserId, Duration.ZERO, reason);
+			} catch (DiscordException e) {
+				if (e.getCode() == 30035 // Maximum number of bans for non-guild members have been exceeded
+						&& (target != null || (target = server.getMember(targetDiscordUserId)) != null)) {
+					LOGGER.info("Using kick instead of ban since Discord's ban limit is exhaused");
+
+					try {
+						target.kick(reason);
+					} catch (InvalidMemberException e2) { }
+				} else {
+					throw e;
+				}
+			}
 		}
 
 		@Override
@@ -48,16 +72,43 @@ public enum UserActionType implements ActionType {
 		protected boolean isActive(Server server, long targetDiscordUserId, DiscordBot bot) {
 			return server.getBan(targetDiscordUserId) != null;
 		}
-	},
-	KICK("kick", false, false, true, false) {
+
 		@Override
-		protected void activate(Server server, Member target, @Nullable String reason, DiscordBot bot) throws DiscordException {
+		public ActivateResult reactivate(Server server, Collection<ActionReactivationData> actions, DiscordBot bot) throws DiscordException {
+			if (actions.size() < 10) return super.reactivate(server, actions, bot);
+
+			LongSet bannedIds = new LongOpenHashSet();
+
+			for (Ban ban : server.getBans()) {
+				bannedIds.add(ban.user().getId());
+			}
+
+			LongList invalidTargetDiscordIds = new LongArrayList();
+			LongList targetedDiscordIds = new LongArrayList();
+
+			for (ActionReactivationData action : actions) {
+				if (bannedIds.contains(action.targetDiscordId())) continue;
+
+				try {
+					activate(server, (Member) null, action.targetDiscordId(), action.reason(), bot);
+					targetedDiscordIds.add(action.targetDiscordId());
+				} catch (InvalidUserException e) {
+					invalidTargetDiscordIds.add(action.targetDiscordId());
+				}
+			}
+
+			return new ActivateResult(true, targetedDiscordIds, invalidTargetDiscordIds, null);
+		}
+	},
+	KICK("kick", false, true, false, true, false) {
+		@Override
+		protected void activate(Server server, @Nullable Member target, long targetDiscordUserId, @Nullable String reason, DiscordBot bot) throws DiscordException {
 			if (!NOP_MODE) target.kick(reason);
 		}
 	},
-	MUTE("mute", true, true, false, false) {
+	MUTE("mute", true, true, true, false, false) {
 		@Override
-		protected void activate(Server server, Member target, @Nullable String reason, DiscordBot bot) throws DiscordException {
+		protected void activate(Server server, @Nullable Member target, long targetDiscordUserId, @Nullable String reason, DiscordBot bot) throws DiscordException {
 			if (!NOP_MODE) ActionUtil.addRole(target, ActionRole.MUTE, reason, bot);
 		}
 
@@ -77,9 +128,9 @@ public enum UserActionType implements ActionType {
 			return target != null && ActionUtil.hasRole(target, ActionRole.MUTE, bot);
 		}
 	},
-	META_MUTE("metaMute", true) {
+	META_MUTE("metaMute", true, true) {
 		@Override
-		protected void activate(Server server, Member target, @Nullable String reason, DiscordBot bot) throws DiscordException {
+		protected void activate(Server server, @Nullable Member target, long targetDiscordUserId, @Nullable String reason, DiscordBot bot) throws DiscordException {
 			if (!NOP_MODE) ActionUtil.addRole(target, ActionRole.META_MUTE, reason, bot);
 		}
 
@@ -99,9 +150,9 @@ public enum UserActionType implements ActionType {
 			return target != null && ActionUtil.hasRole(target, ActionRole.META_MUTE, bot);
 		}
 	},
-	REACTION_MUTE("reactionMute", true) {
+	REACTION_MUTE("reactionMute", true, true) {
 		@Override
-		protected void activate(Server server, Member target, @Nullable String reason, DiscordBot bot) throws DiscordException {
+		protected void activate(Server server, @Nullable Member target, long targetDiscordUserId, @Nullable String reason, DiscordBot bot) throws DiscordException {
 			if (!NOP_MODE) ActionUtil.addRole(target, ActionRole.REACTION_MUTE, reason, bot);
 		}
 
@@ -121,9 +172,9 @@ public enum UserActionType implements ActionType {
 			return target != null && ActionUtil.hasRole(target, ActionRole.REACTION_MUTE, bot);
 		}
 	},
-	REQUESTS_MUTE("requestsMute", true) {
+	REQUESTS_MUTE("requestsMute", true, true) {
 		@Override
-		protected void activate(Server server, Member target, @Nullable String reason, DiscordBot bot) throws DiscordException {
+		protected void activate(Server server, @Nullable Member target, long targetDiscordUserId, @Nullable String reason, DiscordBot bot) throws DiscordException {
 			if (!NOP_MODE) ActionUtil.addRole(target, ActionRole.REQUESTS_MUTE, reason, bot);
 		}
 
@@ -143,9 +194,9 @@ public enum UserActionType implements ActionType {
 			return target != null && ActionUtil.hasRole(target, ActionRole.REQUESTS_MUTE, bot);
 		}
 	},
-	SUPPORT_MUTE("supportMute", true) {
+	SUPPORT_MUTE("supportMute", true, true) {
 		@Override
-		protected void activate(Server server, Member target, @Nullable String reason, DiscordBot bot) throws DiscordException {
+		protected void activate(Server server, @Nullable Member target, long targetDiscordUserId, @Nullable String reason, DiscordBot bot) throws DiscordException {
 			if (!NOP_MODE) ActionUtil.addRole(target, ActionRole.SUPPORT_MUTE, reason, bot);
 		}
 
@@ -165,9 +216,9 @@ public enum UserActionType implements ActionType {
 			return target != null && ActionUtil.hasRole(target, ActionRole.SUPPORT_MUTE, bot);
 		}
 	},
-	NICK_LOCK("nickLock", true) {
+	NICK_LOCK("nickLock", true, true) {
 		@Override
-		protected void activate(Server server, Member target, @Nullable String reason, DiscordBot bot) {
+		protected void activate(Server server, @Nullable Member target, long targetDiscordUserId, @Nullable String reason, DiscordBot bot) {
 			if (NOP_MODE) return;
 
 			try {
@@ -197,19 +248,22 @@ public enum UserActionType implements ActionType {
 			}
 		}
 	},
-	WARN("warn", false),
-	DELETE_MESSAGE("deleteMessage", false, false, false, true) {
+	WARN("warn", false, true),
+	DELETE_MESSAGE("deleteMessage", false, false, false, false, true) {
 		@Override
 		public boolean requiresTargetPresence() {
 			return false;
 		}
 	},
-	RENAME("rename", false, false, false, true);
+	RENAME("rename", false, true, false, false, true);
 
 	private static final boolean NOP_MODE = false; // no-op mode for testing
 
+	private static final Logger LOGGER = LogManager.getLogger("userAction");
+
 	public final String id;
 	public final boolean hasDuration;
+	public final boolean requiresTargetMember;
 	private final boolean blocksMessages;
 	private final boolean hasDeactivation;
 	private final boolean notificationBarrier;
@@ -223,13 +277,14 @@ public enum UserActionType implements ActionType {
 		throw new IllegalArgumentException("invalid user action type: "+id);
 	}
 
-	UserActionType(String id, boolean hasDuration) {
-		this(id, hasDuration, false, false, false);
+	UserActionType(String id, boolean hasDuration, boolean requiresTargetMember) {
+		this(id, hasDuration, requiresTargetMember, false, false, false);
 	}
 
-	UserActionType(String id, boolean hasDuration, boolean blocksMessages, boolean notificationBarrier, boolean hasDedicatedCommand) {
+	UserActionType(String id, boolean hasDuration, boolean requiresTargetMember, boolean blocksMessages, boolean notificationBarrier, boolean hasDedicatedCommand) {
 		this.id = id;
 		this.hasDuration = hasDuration;
+		this.requiresTargetMember = requiresTargetMember;
 		this.blocksMessages = blocksMessages;
 		this.hasDeactivation = isMethodOverridden(getClass(), "deactivate");
 		this.notificationBarrier = notificationBarrier;
@@ -292,45 +347,72 @@ public enum UserActionType implements ActionType {
 	}
 
 	@Override
-	public final ActivateResult activate(Server server, long targetId, boolean isDirect, long data, @Nullable String reason, DiscordBot bot) throws DiscordException {
-		int count = 0;
+	public final ActivateResult activate(Server server, ActionTarget target, long data, @Nullable String reason, DiscordBot bot) throws DiscordException {
+		LongList invalidTargetDiscordIds = new LongArrayList();
+		LongList targetedDiscordIds = new LongArrayList();
 
-		if (isDirect) {
-			Member user = server.getMember(targetId);
+		if (target.type() == Type.DISCORD_USER) {
+			long targetDiscordUserId = target.discordUserId();
+			Member user = server.getMember(targetDiscordUserId);
 
-			if (user != null) {
-				activate(server, user, reason, bot);
-				count++;
+			if (!requiresTargetMember || user != null) {
+				try {
+					activate(server, user, targetDiscordUserId, reason, bot);
+					targetedDiscordIds.add(targetDiscordUserId);
+				} catch (InvalidMemberException e) {
+					// ignore, user likely left between gathering users and executing the action
+				} catch (InvalidUserException e) {
+					invalidTargetDiscordIds.add(targetDiscordUserId);
+				}
 			}
-		} else {
-			List<Member> targets = bot.getUserHandler().getDiscordUsers((int) targetId, server);
+		} else if (requiresTargetMember) {
+			List<Member> targets = bot.getUserHandler().getDiscordUsers(target.userId(), server);
 
 			for (Member user : targets) {
 				try {
-					activate(server, user, reason, bot);
-					count++;
-				} catch (NotFoundException e) {
+					activate(server, user, user.getId(), reason, bot);
+					targetedDiscordIds.add(user.getId());
+				} catch (InvalidMemberException e) {
 					// ignore, user likely left between gathering users and executing the action
+				} catch (InvalidUserException e) {
+					invalidTargetDiscordIds.add(user.getId());
+				}
+			}
+		} else {
+			LongList targets = bot.getUserHandler().getDiscordUserIds(target.userId());
+
+			for (long id : targets) {
+				try {
+					activate(server, (Member) null, id, reason, bot);
+					targetedDiscordIds.add(id);
+				} catch (InvalidMemberException e) {
+					// ignore, user likely left between gathering users and executing the action
+				} catch (InvalidUserException e) {
+					invalidTargetDiscordIds.add(id);
 				}
 			}
 		}
 
-		return new ActivateResult(true, count, null);
+		return new ActivateResult(true, targetedDiscordIds, invalidTargetDiscordIds, null);
 	}
 
-	protected void activate(Server server, Member target, @Nullable String reason, DiscordBot bot) throws DiscordException { }
+	protected void activate(Server server, @Nullable Member target, long targetDiscordUserId, @Nullable String reason, DiscordBot bot) throws DiscordException { }
 
 	@Override
-	public final void deactivate(Server server, long targetId, Long resetData, @Nullable String reason, DiscordBot bot) throws DiscordException {
+	public final void deactivate(Server server, ActionTarget target, Long resetData, @Nullable String reason, DiscordBot bot) throws DiscordException {
 		if (!hasDeactivation) return;
 
-		LongList targets = bot.getUserHandler().getDiscordUserIds((int) targetId);
+		if (target.type() == Type.DISCORD_USER) {
+			deactivate(server, target.discordUserId(), reason, bot);
+		} else {
+			LongList targets = bot.getUserHandler().getDiscordUserIds(target.userId());
 
-		for (long discordUserId : targets) {
-			try {
-				deactivate(server, discordUserId, reason, bot);
-			} catch (NotFoundException e) {
-				// ignore, user likely left between gathering users and executing the action
+			for (long discordUserId : targets) {
+				try {
+					deactivate(server, discordUserId, reason, bot);
+				} catch (InvalidMemberException e) {
+					// ignore, user likely left between gathering users and executing the action
+				}
 			}
 		}
 	}
@@ -338,18 +420,40 @@ public enum UserActionType implements ActionType {
 	protected void deactivate(Server server, long targetDiscordUserId, @Nullable String reason, DiscordBot bot) throws DiscordException { }
 
 	@Override
-	public final boolean isActive(Server server, long targetId, long data, DiscordBot bot) {
-		LongList targets = bot.getUserHandler().getDiscordUserIds((int) targetId);
-		boolean ret = false;
+	public final boolean isActive(Server server, ActionTarget target, long data, DiscordBot bot) {
+		if (target.type() == Type.DISCORD_USER) {
+			return isActive(server, target.discordUserId(), bot);
+		} else {
+			LongList targets = bot.getUserHandler().getDiscordUserIds(target.userId());
+			boolean ret = false;
 
-		for (long discordUserId : targets) {
-			ret |= isActive(server, discordUserId, bot);
+			for (long discordUserId : targets) {
+				ret |= isActive(server, discordUserId, bot);
+			}
+
+			return ret;
 		}
-
-		return ret;
 	}
 
 	protected boolean isActive(Server server, long targetDiscordUserId, DiscordBot bot) {
 		return false;
+	}
+
+	@Override
+	public ActivateResult reactivate(Server server, Collection<ActionReactivationData> actions, DiscordBot bot) throws DiscordException {
+		LongList invalidTargetDiscordIds = new LongArrayList();
+		LongList targetedDiscordIds = new LongArrayList();
+
+		for (ActionReactivationData action : actions) {
+			if (isActive(server, action.targetDiscordId(), bot)) {
+				continue;
+			}
+
+			ActivateResult res = activate(server, ActionTarget.ofDiscordUser(action.targetDiscordId()), action.data(), action.reason(), bot);
+			targetedDiscordIds.addAll(res.targetedDiscordIds());
+			invalidTargetDiscordIds.addAll(res.invalidTargetDiscordIds());
+		}
+
+		return new ActivateResult(true, targetedDiscordIds, invalidTargetDiscordIds, null);
 	}
 }

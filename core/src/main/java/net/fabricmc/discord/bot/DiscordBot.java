@@ -253,6 +253,8 @@ public final class DiscordBot {
 			return;
 		}
 
+		//SlashCommand.create(command, node);
+
 		CommandRecord cmdEntry = new CommandRecord(node, command);
 		String name = command.name().toLowerCase(Locale.ENGLISH);
 		if (!isValidCommandName(name)) throw new IllegalArgumentException("invalid command name: "+name);

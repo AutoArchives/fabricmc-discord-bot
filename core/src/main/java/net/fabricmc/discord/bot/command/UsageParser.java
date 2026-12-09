@@ -42,13 +42,13 @@ import net.fabricmc.discord.bot.util.Collections2;
 public final class UsageParser {
 	public static void main(String[] args) throws IOException {
 		UsageParser parser = new UsageParser();
-		//Node node = parser.parse("(any|block|be|blockentity|entity) (class <class> | id <id>) [<dimId>] [--ticking] [--unloaded] [--countOnly | --chunkCounts] [--filter[=<x>]] [--clear]");
+		Node node = parser.parse("(any|block|be|blockentity|entity) (class <class> | id <id>) [<dimId>] [--ticking] [--unloaded] [--countOnly | --chunkCounts] [--filter[=<x>]] [--clear]");
 		//Node node = parser.parse("(any|block|be|blockentity|entity) (class <class> | id <id>) [<dimId>] [--ticking] [--unloaded]");
 		//Node node = parser.parse("(any|block|be|blockentity|entity) (class <class> | id <id>) [<dimId>]");
 		//Node node = parser.parse("[<dim-id>] [<limit>]");
 		//Node node = parser.parse("<test> [<dim-id>] [<limit>]");
 		//Node node = parser.parse("[<dim-id>] [<limit>] [--class]");
-		Node node = parser.parse("[<dim-id>] [<limit>] [--class] [--asd]");
+		//Node node = parser.parse("[<dim-id>] [<limit>] [--class] [--asd]");
 		//Node node = parser.parse("<dim-id>");
 		//Node node = parser.parse("<user> <msg...>");
 		System.out.printf("result: %s%n", node.toStringFull());

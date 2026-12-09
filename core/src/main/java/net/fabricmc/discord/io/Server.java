@@ -16,6 +16,7 @@
 
 package net.fabricmc.discord.io;
 
+import java.time.Duration;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -45,6 +46,8 @@ public interface Server extends Entity {
 		return getChannelsFiltered(n -> n.equalsIgnoreCase(name));
 	}
 
+	List<? extends Channel> getThreads();
+
 	Member getMember(long id);
 
 	default User getUser(long id) {
@@ -64,9 +67,11 @@ public interface Server extends Entity {
 	Role getRole(long id);
 
 	Ban getBan(long userId);
+	List<Ban> getBans();
 	default Ban getBan(User user) { return getBan(user.getId()); }
 	static record Ban(Server server, User user, String reason) { }
-	void unban(long userId, String reason);
+	void ban(long userId, Duration messageDeleteionTimeframe, String reason) throws InvalidUserException, DiscordException;
+	void unban(long userId, String reason) throws InvalidUserException, DiscordException;
 
 	List<AuditLogEntry> getAuditLog(AuditLogType type, int count);
 	record AuditLogEntry(long id, AuditLogType type, long actorId, User actor, long targetId, Object target, String reason) { }

@@ -93,7 +93,7 @@ public final class ActionUtil {
 	 * @param context command context
 	 * @return true if the action was executed successfully
 	 */
-	public static void applyUserAction(ActionType type, long data, int targetUserId, @Nullable String duration, String reason,
+	public static void applyUserAction(ActionType type, long data, ActionTarget target, @Nullable String duration, String reason,
 			@Nullable CachedMessage targetMessage, UserMessageAction targetMessageAction,
 			boolean notifyTarget, String privateReason,
 			DiscordBot bot, Server server, @Nullable MessageTarget actingChannel, User actor, int actorUserId) throws Exception {
@@ -107,7 +107,7 @@ public final class ActionUtil {
 			extraBodyDesc = "with %s".formatted(targetMessageAction.desc);
 		}
 
-		int actionId = applyAction(type, data, targetUserId, duration, reason,
+		int actionId = applyAction(type, data, target, duration, reason,
 				targetMessage,
 				extraBodyDesc, notifyTarget, privateReason,
 				bot, server, actingChannel, actor, actorUserId);
@@ -122,13 +122,13 @@ public final class ActionUtil {
 			}
 
 			Collection<CachedMessage> extraDeleted = switch (targetMessageAction) {
-			case CLEAN -> CleanCommand.clean(targetUserId, null, deleteReason, bot, server, actor);
+			case CLEAN -> CleanCommand.clean(target, null, deleteReason, bot, server, actor);
 			case CLEAN_LOCAL -> {
 				Channel channel;
 
 				if (targetMessage != null
 						&& (channel = targetMessage.getChannel(server)) != null) {
-					yield CleanCommand.clean(targetUserId, channel, deleteReason, bot, server, actor);
+					yield CleanCommand.clean(target, channel, deleteReason, bot, server, actor);
 				} else {
 					yield Collections.emptyList();
 				}
@@ -170,15 +170,15 @@ public final class ActionUtil {
 		public final boolean needsContext;
 	}
 
-	static void applyChannelAction(ActionType type, long data, long targetChannelId, String duration, @Nullable String reason,
+	static void applyChannelAction(ActionType type, long data, ActionTarget target, String duration, @Nullable String reason,
 			@Nullable String extraBodyDesc,
 			DiscordBot bot, Server server, Channel actingChannel, @Nullable User actor, int actorUserId) throws Exception {
-		applyAction(type, data, targetChannelId, duration, reason, null,
+		applyAction(type, data, target, duration, reason, null,
 				extraBodyDesc, false, null,
 				bot, server, actingChannel, actor, actorUserId);
 	}
 
-	private static int applyAction(ActionType type, long data, long targetId, @Nullable String duration, @Nullable String reason,
+	private static int applyAction(ActionType type, long data, ActionTarget target, @Nullable String duration, @Nullable String reason,
 			CachedMessage targetMessageContext,
 			@Nullable String extraBodyDesc, boolean notifyTarget, @Nullable String privateReason,
 			DiscordBot bot, Server server, MessageTarget actingChannel, @Nullable User actor, int actorUserId) throws Exception {
@@ -188,7 +188,7 @@ public final class ActionUtil {
 		Long prevResetData = null;
 
 		if (type.hasDuration()) {
-			ActiveActionEntry existingAction = ActionQueries.getActiveAction(bot.getDatabase(), targetId, type);
+			ActiveActionEntry existingAction = ActionQueries.getActiveAction(bot.getDatabase(), target.dbId(), type);
 
 			if (existingAction != null) {
 				int cmp = existingAction.data() != null ? type.compareData(existingAction.data().data(), data) : 0;
@@ -196,7 +196,7 @@ public final class ActionUtil {
 				if (cmp == 0) { // same action is already active
 					throw new CommandException("The %s is already %s", type.getKind().id, ActionDesc.getShort(type, false));
 				} else if (cmp > 0 && !type.checkData(data, existingAction.data().resetData())) { // downgrade to or below the prev action's reset level, just suspend with no new action
-					suspendAction(type, targetId, reason,
+					suspendAction(type, target, reason,
 							notifyTarget, privateReason,
 							bot, server, actingChannel, actor, actorUserId);
 
@@ -208,7 +208,7 @@ public final class ActionUtil {
 					prevId = existingAction.id();
 					prevResetData = existingAction.data().resetData();
 				}
-			} else if (type.getKind() == Kind.CHANNEL && type.isActive(server, targetId, data, bot)) { // channel already set to a higher level outside the bot
+			} else if (type.getKind() == Kind.CHANNEL && type.isActive(server, target, data, bot)) { // channel already set to a higher level outside the bot
 				throw new CommandException("The %s is already %s", type.getKind().id, ActionDesc.getShort(type, false));
 			}
 		}
@@ -233,24 +233,41 @@ public final class ActionUtil {
 
 		if (notifyEarly) {
 			// TODO: allocate action id first?
-			notifyTarget(type, false, null, extraBodyDesc, targetId, creationTime, expirationTime, reason, -1, bot, server);
+			notifyTarget(type, false, null, extraBodyDesc, target, creationTime, expirationTime, reason, -1, bot, server);
 		}
 
 		// apply discord action
 
 		try {
-			result = type.activate(server, targetId, false, data, reason, bot);
+			result = type.activate(server, target, data, reason, bot);
 		} catch (DiscordException e) {
 			throw new CommandException("Action failed: "+e);
 		}
 
-		if (type.requiresTargetPresence() && result.targets() == 0) {
+		if (type.requiresTargetPresence() && result.targetedDiscordIds().isEmpty()) {
+			LongList discordIds = switch (target.type()) {
+			case USER -> bot.getUserHandler().getDiscordUserIds(target.userId());
+			case DISCORD_USER -> LongList.of(target.discordUserId());
+			case DISCORD_CHANNEL -> LongList.of(target.discordChannelId());
+			default -> LongList.of();
+			};
+
+			LOGGER.debug("Absent target {} for {} (invalid ids {}, discord ids {}, server {}, 1st member {})",
+					target,
+					type.getId(),
+					result.invalidTargetDiscordIds(),
+					discordIds,
+					server,
+					type.getKind() == Kind.USER && !discordIds.isEmpty() && server != null ? server.getMember(discordIds.getLong(0)) : null);
+
 			throw new CommandException("Absent target");
 		}
 
 		if (!result.applicable()) {
 			throw new CommandException("The action is not applicable to the "+type.getKind().id);
 		}
+
+		LOGGER.debug("Applied {} to target {} ({}, skipped {})", type.getId(), target, result.targetedDiscordIds(), result.invalidTargetDiscordIds());
 
 		Long resetData = prevId >= 0 ? prevResetData : result.resetData();
 
@@ -259,14 +276,14 @@ public final class ActionUtil {
 		ActionEntry entry = ActionQueries.createAction(bot.getDatabase(),
 				type,
 				(data != 0 || result.resetData() != null ? new ActionData(data, resetData) : null),
-				targetId, actorUserId, durationMs, creationTime, expirationTime, formatReason(reason, privateReason),
+				target.dbId(), actorUserId, durationMs, creationTime, expirationTime, formatReason(reason, privateReason),
 				targetMessageContext, prevId);
 
 		// apply discord action again in case the user rejoined quickly (race condition)
 
 		if (type.hasDuration()) {
 			try {
-				type.activate(server, targetId, false, data, reason, bot);
+				type.activate(server, target, data, reason, bot);
 			} catch (DiscordException e) {
 				LOGGER.warn("Action re-application failed: {}", e.toString());
 			}
@@ -275,7 +292,7 @@ public final class ActionUtil {
 		// announce action
 
 		announceAction(type, false, null, extraBodyDesc,
-				targetId,
+				target,
 				entry.creationTime(), entry.expirationTime(), reason,
 				entry.id(), targetMessageContext,
 				bot, server, actingChannel, actor,
@@ -288,14 +305,14 @@ public final class ActionUtil {
 		return entry.id();
 	}
 
-	static void suspendAction(ActionType type, long targetId, @Nullable String reason,
+	static void suspendAction(ActionType type, ActionTarget target, @Nullable String reason,
 			boolean notifyTarget, @Nullable String privateReason,
 			DiscordBot bot, Server server, @Nullable MessageTarget actingChannel, @Nullable User actor, int actorUserId) throws Exception {
 		if (!type.hasDuration()) throw new RuntimeException("Actions without a duration can't be suspended");
 
 		// determine action to suspend
 
-		ActiveActionEntry entry = ActionQueries.getActiveAction(bot.getDatabase(), targetId, type);
+		ActiveActionEntry entry = ActionQueries.getActiveAction(bot.getDatabase(), target.dbId(), type);
 		int actionId;
 		Long resetData;
 
@@ -312,9 +329,9 @@ public final class ActionUtil {
 		if (entry == null
 				|| !ActionQueries.suspendAction(bot.getDatabase(), entry.id(), actorUserId, formatReason(reason, privateReason))) { // action wasn't applied through the bot, determine direct applications (directly through discord)
 			if (!type.canRevertBeyondBotDb()) {
-				throw new CommandException("%s %d is not %s through the bot.", type.getKind().id, targetId, ActionDesc.getShort(type, false));
-			} else if (!type.isActive(server, targetId, 0, bot)) {
-				throw new CommandException("%s %d is not %s.", type.getKind().id, targetId, ActionDesc.getShort(type, false));
+				throw new CommandException("%s %d is not %s through the bot.", type.getKind().id, target.idRaw(), ActionDesc.getShort(type, false));
+			} else if (!type.isActive(server, target, 0, bot)) {
+				throw new CommandException("%s %d is not %s.", type.getKind().id, target.idRaw(), ActionDesc.getShort(type, false));
 			}
 		} else { // action was applied through the bot, update db record and remove from action sync handler
 			bot.getActionSyncHandler().onActionSuspension(entry.id());
@@ -323,7 +340,7 @@ public final class ActionUtil {
 		// apply discord action
 
 		try {
-			type.deactivate(server, targetId, resetData, reason, bot);
+			type.deactivate(server, target, resetData, reason, bot);
 		} catch (DiscordException e) {
 			throw new CommandException("Action failed: "+e);
 		}
@@ -331,7 +348,7 @@ public final class ActionUtil {
 		// announce action
 
 		announceAction(type, true, "", "",
-				targetId,
+				target,
 				System.currentTimeMillis(), 0, reason,
 				actionId, null,
 				bot, server, actingChannel, actor,
@@ -339,8 +356,10 @@ public final class ActionUtil {
 	}
 
 	public static void expireAction(ExpiringActionEntry entry, DiscordBot bot, Server server) throws SQLException {
+		ActionTarget target = ActionTarget.ofDbId(entry.type().getKind(), entry.targetId());
+
 		try {
-			entry.type().deactivate(server, entry.targetId(), entry.data() != null ? entry.data().resetData() : null, "automatic expiration", bot);
+			entry.type().deactivate(server, target, entry.data() != null ? entry.data().resetData() : null, "automatic expiration", bot);
 		} catch (DiscordException e) {
 			LOGGER.warn("{} {} action {} expiration failed: {}", entry.type().getKind().id, entry.type().getId(), entry.id(), e.toString());
 			return;
@@ -349,7 +368,7 @@ public final class ActionUtil {
 		ActionQueries.expireAction(bot.getDatabase(), entry.id());
 
 		announceAction(entry.type(), true, "(expiration)", "automatically",
-				entry.targetId(),
+				target,
 				System.currentTimeMillis(), 0, null,
 				entry.id(), null,
 				bot, server, null, null,
@@ -357,7 +376,7 @@ public final class ActionUtil {
 	}
 
 	static void announceAction(ActionType type, boolean reversal, @Nullable String extraTitleDesc, @Nullable String extraBodyDesc,
-			long targetId,
+			ActionTarget target,
 			long creation, long expiration, @Nullable String reason,
 			int actionId, CachedMessage targetMessageContext,
 			DiscordBot bot, Server server, @Nullable MessageTarget actingChannel, @Nullable User actor,
@@ -368,12 +387,12 @@ public final class ActionUtil {
 		CharSequence targetListSuffix;
 
 		if (type.getKind() == Kind.USER) {
-			int targetUserId = (int) targetId;
+			int targetUserId = target.userId();
 
 			targetName = Integer.toString(targetUserId);
 			targetListSuffix = FormatUtil.formatUserList(bot.getUserHandler().getDiscordUserIds(targetUserId), bot, server);
 		} else {
-			Channel targetChannel = server.getChannel(targetId);
+			Channel targetChannel = server.getChannel(target.discordChannelId());
 
 			targetName = targetChannel != null ? targetChannel.getName() : "(unknown)";
 			targetListSuffix = "";
@@ -442,18 +461,18 @@ public final class ActionUtil {
 		// message target user
 
 		if (type.getKind() == Kind.USER && notifyTarget && !alreadyNotified) {
-			notifyTarget(type, reversal, extraTitleDesc, extraBodyDesc, targetId, creation, expiration, reason, actionId, bot, server);
+			notifyTarget(type, reversal, extraTitleDesc, extraBodyDesc, target, creation, expiration, reason, actionId, bot, server);
 		}
 	}
 
 	static boolean notifyTarget(ActionType type, boolean reversal, @Nullable String extraTitleDesc, @Nullable String extraBodyDesc,
-			long targetId,
+			ActionTarget target,
 			long creation, long expiration, @Nullable String reason,
 			int actionId,
 			DiscordBot bot, Server server) {
 		if (type.getKind() != Kind.USER) return false;
 
-		LongList targetDiscordIds = bot.getUserHandler().getDiscordUserIds((int) targetId);
+		LongList targetDiscordIds = bot.getUserHandler().getDiscordUserIds(target.userId());
 		if (targetDiscordIds.isEmpty()) return false;
 
 		String appealSuffix = !reversal ? "\n\n%s".formatted(bot.getConfigEntry(APPEAL_MESSAGE)) : "";
@@ -481,7 +500,7 @@ public final class ActionUtil {
 					member.getUser().dm().send(userMsg);
 					ret = true;
 				} catch (Exception e) {
-					LOGGER.warn("Error notifying target {}/{}: {}", targetId, targetDiscordId, e.toString());
+					LOGGER.warn("Error notifying target {}/{}: {}", target.userId(), targetDiscordId, e.toString());
 				}
 			}
 		}

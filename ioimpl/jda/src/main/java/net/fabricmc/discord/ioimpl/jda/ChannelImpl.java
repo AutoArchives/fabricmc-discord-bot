@@ -26,7 +26,9 @@ import java.util.Set;
 import net.dv8tion.jda.api.entities.ISnowflake;
 import net.dv8tion.jda.api.entities.PermissionOverride;
 import net.dv8tion.jda.api.entities.channel.attribute.ISlowmodeChannel;
+import net.dv8tion.jda.api.entities.channel.attribute.IThreadContainer;
 import net.dv8tion.jda.api.entities.channel.concrete.PrivateChannel;
+import net.dv8tion.jda.api.entities.channel.concrete.ThreadChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import net.dv8tion.jda.api.utils.messages.MessageCreateData;
@@ -159,6 +161,8 @@ public class ChannelImpl implements Channel {
 					ret.add(MessageImpl.wrap(msg, discord, this));
 				}
 
+				if (res.size() < curLimit) break;
+
 				limit -= res.size();
 			}
 
@@ -219,6 +223,22 @@ public class ChannelImpl implements Channel {
 		if (!(wrapped instanceof ISlowmodeChannel c)) throw new IllegalArgumentException("not a slowmode capable channel");
 
 		c.getManager().setSlowmode(delaySec).reason(reason).complete();
+	}
+
+	@Override
+	public List<ChannelImpl> getThreads() {
+		if (!(wrapped instanceof IThreadContainer tc)) return Collections.emptyList();
+
+		List<ThreadChannel> res = tc.getThreadChannels();
+		if (res.isEmpty()) return Collections.emptyList();
+
+		List<ChannelImpl> ret = new ArrayList<>(res.size());
+
+		for (ThreadChannel c : res) {
+			ret.add(wrap(c, discord, server));
+		}
+
+		return ret;
 	}
 
 	@Override

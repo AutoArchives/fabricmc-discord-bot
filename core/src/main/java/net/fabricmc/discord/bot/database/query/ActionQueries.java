@@ -424,6 +424,7 @@ public final class ActionQueries {
 						type, // type
 						data, // data
 						targetId, // targetId
+						-1, // discordUserId (not unique -> set to invalid)
 						res.getLong(4), // expirationTime
 						res.getString(5)); // reason
 			}
@@ -457,6 +458,7 @@ public final class ActionQueries {
 							ActionType.get(kind.id, res.getString(2)), // type
 							data, // data
 							targetId, // targetId
+							-1, // discordUserId (not unique -> set to invalid)
 							res.getLong(5), // expirationTime
 							res.getString(6))); // reason
 				} while (res.next());
@@ -487,6 +489,7 @@ public final class ActionQueries {
 							ActionType.get(ActionType.Kind.USER.id, res.getString(2)), // type
 							null, // data
 							IdArmor.encode(res.getInt(3)), // targetId
+							discordUserId,
 							res.getLong(4), // expirationTime
 							res.getString(5))); // reason
 				} while (res.next());
@@ -518,6 +521,7 @@ public final class ActionQueries {
 							type, // type
 							data, // data
 							IdArmor.encodeCond(res.getLong(6), type.getKind().useEncodedTargetId), // targetId
+							res.getLong(7), // discordUserId
 							res.getLong(8), // expirationTime
 							res.getString(9))); // reason
 				}
@@ -527,7 +531,7 @@ public final class ActionQueries {
 		}
 	}
 
-	public record ActiveActionEntry(int id, ActionType type, ActionData data, long targetId, long expirationTime, String reason) { }
+	public record ActiveActionEntry(int id, ActionType type, ActionData data, long targetId, long targetDiscordId, long expirationTime, String reason) { }
 
 	public static String getLockedNick(Database db, long discordUserId) throws SQLException {
 		if (db == null) throw new NullPointerException("null db");

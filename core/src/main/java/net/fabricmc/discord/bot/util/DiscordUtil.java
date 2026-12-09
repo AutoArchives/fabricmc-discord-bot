@@ -63,12 +63,16 @@ public final class DiscordUtil {
 		return Instant.ofEpochMilli((entityId >>> 22) + 1420070400000L);
 	}
 
-	public static List<? extends Channel> getTextChannels(Server server) {
+	public static List<? extends Channel> getTextChannels(Server server, boolean includeThreads) {
 		List<? extends Channel> channels = server.getChannels();
 		List<Channel> ret = new ArrayList<>(channels.size());
 
 		for (Channel channel : channels) {
 			if (channel.getType().text) ret.add(channel);
+		}
+
+		if (includeThreads) {
+			ret.addAll(server.getThreads());
 		}
 
 		return ret;

@@ -25,6 +25,7 @@ import net.fabricmc.discord.bot.command.core.ConfigCommand;
 import net.fabricmc.discord.bot.command.core.GroupCommand;
 import net.fabricmc.discord.bot.command.core.HelpCommand;
 import net.fabricmc.discord.bot.command.core.PermissionCommand;
+import net.fabricmc.discord.bot.command.core.SimpleReplyCommand;
 import net.fabricmc.discord.bot.command.core.UserConfigCommand;
 import net.fabricmc.discord.bot.command.filter.FilterActionCommand;
 import net.fabricmc.discord.bot.command.filter.FilterCommand;
@@ -88,6 +89,7 @@ final class BuiltinModule implements Module, MessageCreateHandler, MessageDelete
 		this.discord = discord;
 
 		bot.registerCommand(new HelpCommand());
+		bot.registerCommand(new SimpleReplyCommand("privacy", "[bot privacy policy](<https://discord.fabricmc.net/discord-privacy-policy.htm>)"));
 
 		bot.registerCommand(new ConfigCommand());
 		bot.registerCommand(new UserConfigCommand());

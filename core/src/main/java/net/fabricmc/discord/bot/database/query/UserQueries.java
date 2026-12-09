@@ -57,107 +57,106 @@ public final class UserQueries {
 				PreparedStatement psGetLastNameChange = conn.prepareStatement("SELECT MAX(lastused) FROM discorduser_namelog WHERE discorduser_id = ?");
 				PreparedStatement psRecordNameChange = conn.prepareStatement("INSERT INTO discorduser_namelog (discorduser_id, username, discriminator, firstused, lastused, duration) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (discorduser_id, username, discriminator) DO UPDATE SET lastused = excluded.lastused, duration = duration + excluded.duration, count = count + 1");
 				PreparedStatement psRecordNickChange = conn.prepareStatement("INSERT INTO discorduser_nicklog (discorduser_id, nickname, firstused, lastused, duration) VALUES (?, ?, ?, ?, ?) ON CONFLICT (discorduser_id, nickname) DO UPDATE SET lastused = excluded.lastused, duration = duration + excluded.duration, count = count + 1")) {
-			conn.setAutoCommit(false);
+			Database.runInTransaction(conn, () -> {
+				if (isCompleteList) {
+					assert lastActiveTime != 0;
+					updatePresence.setLong(1, lastActiveTime);
+					updatePresence.executeUpdate();
+				}
 
-			if (isCompleteList) {
-				assert lastActiveTime != 0;
-				updatePresence.setLong(1, lastActiveTime);
-				updatePresence.executeUpdate();
-			}
+				for (SessionDiscordUserData user : users) {
+					psGetDU.setLong(1, user.id);
 
-			for (SessionDiscordUserData user : users) {
-				psGetDU.setLong(1, user.id);
+					try (ResultSet res = psGetDU.executeQuery()) {
+						if (!res.next()) { // missing entry
+							// create internal user first to obtain its autoincrement id
+							psAddUser.setString(1, user.username);
+							psAddUser.executeUpdate();
+							int rawUserId;
 
-				try (ResultSet res = psGetDU.executeQuery()) {
-					if (!res.next()) { // missing entry
-						// create internal user first to obtain its autoincrement id
-						psAddUser.setString(1, user.username);
-						psAddUser.executeUpdate();
-						int rawUserId;
+							try (ResultSet res2 = psAddUser.getGeneratedKeys()) {
+								if (!res2.next()) throw new IllegalStateException();
+								rawUserId = res2.getInt(1);
+							}
 
-						try (ResultSet res2 = psAddUser.getGeneratedKeys()) {
-							if (!res2.next()) throw new IllegalStateException();
-							rawUserId = res2.getInt(1);
-						}
+							psAddDU.setLong(1, user.id);
+							psAddDU.setInt(2, rawUserId);
+							psAddDU.setString(3, user.username);
+							psAddDU.setString(4, user.discriminator);
+							psAddDU.setString(5, user.nickname);
+							psAddDU.setLong(6, time); // firstseen
+							psAddDU.setLong(7, time); // lastseen
+							psAddDU.setLong(8, time); // lastNickChange
+							psAddDU.setBoolean(9, user.present);
+							psAddDU.addBatch();
+						} else {
+							String oldUsername = res.getString(2);
+							String oldDiscriminator = res.getString(3);
+							String oldNickname = res.getString(4);
+							boolean usernameChanged = !oldUsername.equals(user.username) || !oldDiscriminator.equals(user.discriminator);
+							boolean nickChanged = !Objects.equals(oldNickname, user.nickname);
 
-						psAddDU.setLong(1, user.id);
-						psAddDU.setInt(2, rawUserId);
-						psAddDU.setString(3, user.username);
-						psAddDU.setString(4, user.discriminator);
-						psAddDU.setString(5, user.nickname);
-						psAddDU.setLong(6, time); // firstseen
-						psAddDU.setLong(7, time); // lastseen
-						psAddDU.setLong(8, time); // lastNickChange
-						psAddDU.setBoolean(9, user.present);
-						psAddDU.addBatch();
-					} else {
-						String oldUsername = res.getString(2);
-						String oldDiscriminator = res.getString(3);
-						String oldNickname = res.getString(4);
-						boolean usernameChanged = !oldUsername.equals(user.username) || !oldDiscriminator.equals(user.discriminator);
-						boolean nickChanged = !Objects.equals(oldNickname, user.nickname);
+							if (usernameChanged || nickChanged) { // names changed
+								long firstSeen = res.getLong(5);
+								long lastSeen = res.getLong(6);
+								long lastNickChange = res.getLong(7);
+								boolean oldPresent = res.getBoolean(8);
+								long lastUsed = oldPresent && lastActiveTime != 0 ? lastActiveTime : lastSeen;
 
-						if (usernameChanged || nickChanged) { // names changed
-							long firstSeen = res.getLong(5);
-							long lastSeen = res.getLong(6);
-							long lastNickChange = res.getLong(7);
-							boolean oldPresent = res.getBoolean(8);
-							long lastUsed = oldPresent && lastActiveTime != 0 ? lastActiveTime : lastSeen;
+								// update name, discriminator, last seen
+								psUpdateDuNameTimePresent.setString(1, user.username);
+								psUpdateDuNameTimePresent.setString(2, user.discriminator);
+								psUpdateDuNameTimePresent.setString(3, user.nickname);
+								psUpdateDuNameTimePresent.setLong(4, time); // lastseen
+								psUpdateDuNameTimePresent.setLong(5, nickChanged ? lastUsed : lastNickChange); // lastNickChange
+								psUpdateDuNameTimePresent.setBoolean(6, user.present);
+								psUpdateDuNameTimePresent.setLong(7, user.id);
+								psUpdateDuNameTimePresent.addBatch();
 
-							// update name, discriminator, last seen
-							psUpdateDuNameTimePresent.setString(1, user.username);
-							psUpdateDuNameTimePresent.setString(2, user.discriminator);
-							psUpdateDuNameTimePresent.setString(3, user.nickname);
-							psUpdateDuNameTimePresent.setLong(4, time); // lastseen
-							psUpdateDuNameTimePresent.setLong(5, nickChanged ? lastUsed : lastNickChange); // lastNickChange
-							psUpdateDuNameTimePresent.setBoolean(6, user.present);
-							psUpdateDuNameTimePresent.setLong(7, user.id);
-							psUpdateDuNameTimePresent.addBatch();
+								if (usernameChanged) {
+									// store old username
+									psGetLastNameChange.setLong(1, user.id);
+									long firstUsed = firstSeen;
 
-							if (usernameChanged) {
-								// store old username
-								psGetLastNameChange.setLong(1, user.id);
-								long firstUsed = firstSeen;
+									try (ResultSet res2 = psGetLastNameChange.executeQuery()) {
+										if (res2.next()) firstUsed = res2.getLong(1);
+									}
 
-								try (ResultSet res2 = psGetLastNameChange.executeQuery()) {
-									if (res2.next()) firstUsed = res2.getLong(1);
+									psRecordNameChange.setLong(1, user.id);
+									psRecordNameChange.setString(2, oldUsername);
+									psRecordNameChange.setString(3, oldDiscriminator);
+									psRecordNameChange.setLong(4, firstUsed); // firstused
+									psRecordNameChange.setLong(5, lastUsed); // lastused
+									psRecordNameChange.setLong(6, lastUsed - firstUsed); // duration
+									psRecordNameChange.addBatch();
 								}
 
-								psRecordNameChange.setLong(1, user.id);
-								psRecordNameChange.setString(2, oldUsername);
-								psRecordNameChange.setString(3, oldDiscriminator);
-								psRecordNameChange.setLong(4, firstUsed); // firstused
-								psRecordNameChange.setLong(5, lastUsed); // lastused
-								psRecordNameChange.setLong(6, lastUsed - firstUsed); // duration
-								psRecordNameChange.addBatch();
+								if (nickChanged && oldNickname != null) {
+									// store old nickname
+									psRecordNickChange.setLong(1, user.id);
+									psRecordNickChange.setString(2, oldNickname);
+									psRecordNickChange.setLong(3, lastNickChange); // firstused
+									psRecordNickChange.setLong(4, lastUsed); // lastused
+									psRecordNickChange.setLong(5, lastUsed - lastNickChange); // duration
+									psRecordNickChange.addBatch();
+								}
+							} else { // existing user, same names
+								// update last seen
+								psUpdateDuTimePresent.setLong(1, time); // lastseen
+								psUpdateDuTimePresent.setBoolean(2, user.present);
+								psUpdateDuTimePresent.setLong(3, user.id);
+								psUpdateDuTimePresent.addBatch();
 							}
-
-							if (nickChanged && oldNickname != null) {
-								// store old nickname
-								psRecordNickChange.setLong(1, user.id);
-								psRecordNickChange.setString(2, oldNickname);
-								psRecordNickChange.setLong(3, lastNickChange); // firstused
-								psRecordNickChange.setLong(4, lastUsed); // lastused
-								psRecordNickChange.setLong(5, lastUsed - lastNickChange); // duration
-								psRecordNickChange.addBatch();
-							}
-						} else { // existing user, same names
-							// update last seen
-							psUpdateDuTimePresent.setLong(1, time); // lastseen
-							psUpdateDuTimePresent.setBoolean(2, user.present);
-							psUpdateDuTimePresent.setLong(3, user.id);
-							psUpdateDuTimePresent.addBatch();
 						}
 					}
 				}
-			}
 
-			psAddDU.executeBatch();
-			psUpdateDuNameTimePresent.executeBatch();
-			psUpdateDuTimePresent.executeBatch();
-			psRecordNameChange.executeBatch();
-			psRecordNickChange.executeBatch();
-			conn.commit();
+				psAddDU.executeBatch();
+				psUpdateDuNameTimePresent.executeBatch();
+				psUpdateDuTimePresent.executeBatch();
+				psRecordNameChange.executeBatch();
+				psRecordNickChange.executeBatch();
+			});
 		}
 	}
 
@@ -440,32 +439,29 @@ public final class UserQueries {
 				PreparedStatement psGetGroup = conn.prepareStatement("SELECT id FROM `group` WHERE name = ?");
 				PreparedStatement psAddGroup = conn.prepareStatement("INSERT OR IGNORE INTO `group` (name) VALUES (?)");
 				PreparedStatement psAdd = conn.prepareStatement("INSERT OR IGNORE INTO user_group (user_id, group_id) VALUES (?, ?)")) {
-			conn.setAutoCommit(false);
+			return Database.runInTransaction(conn, () -> {
+				psGetGroup.setString(1, group);
+				int rawGroupId;
 
-			psGetGroup.setString(1, group);
-			int rawGroupId;
+				try (ResultSet res = psGetGroup.executeQuery()) {
+					if (res.next()) {
+						rawGroupId = res.getInt(1);
+					} else {
+						psAddGroup.setString(1, group);
+						psAddGroup.executeUpdate();
 
-			try (ResultSet res = psGetGroup.executeQuery()) {
-				if (res.next()) {
-					rawGroupId = res.getInt(1);
-				} else {
-					psAddGroup.setString(1, group);
-					psAddGroup.executeUpdate();
-
-					try (ResultSet res2 = psGetGroup.executeQuery()) {
-						if (!res2.next()) throw new IllegalStateException();
-						rawGroupId = res2.getInt(1);
+						try (ResultSet res2 = psGetGroup.executeQuery()) {
+							if (!res2.next()) throw new IllegalStateException();
+							rawGroupId = res2.getInt(1);
+						}
 					}
 				}
-			}
 
-			psAdd.setInt(1, rawUserId);
-			psAdd.setInt(2, rawGroupId);
-			boolean ret = psAdd.executeUpdate() > 0;
+				psAdd.setInt(1, rawUserId);
+				psAdd.setInt(2, rawGroupId);
 
-			conn.commit();
-
-			return ret;
+				return psAdd.executeUpdate() > 0;
+			});
 		}
 	}
 
@@ -521,30 +517,28 @@ public final class UserQueries {
 				PreparedStatement psUserGroup = conn.prepareStatement("DELETE FROM `user_group` WHERE `group_id` = ?");
 				PreparedStatement psGroupInherit = conn.prepareStatement("DELETE FROM `group_inheritance` WHERE `parent_id` = ? OR `child_id` = ?");
 				PreparedStatement psGroupPerm = conn.prepareStatement("DELETE FROM `group_permission` WHERE `group_id` = ?")) {
-			conn.setAutoCommit(false);
+			return Database.runInTransaction(conn, () -> {
+				psGroup.setString(1, name);
+				int rawGroupId;
 
-			psGroup.setString(1, name);
-			int rawGroupId;
+				try (ResultSet res = psGroup.executeQuery()) {
+					if (!res.next()) return false;
+					rawGroupId = res.getInt(1);
+					res.deleteRow();
+				}
 
-			try (ResultSet res = psGroup.executeQuery()) {
-				if (!res.next()) return false;
-				rawGroupId = res.getInt(1);
-				res.deleteRow();
-			}
+				psUserGroup.setInt(1, rawGroupId);
+				psUserGroup.executeUpdate();
 
-			psUserGroup.setInt(1, rawGroupId);
-			psUserGroup.executeUpdate();
+				psGroupInherit.setInt(1, rawGroupId);
+				psGroupInherit.setInt(2, rawGroupId);
+				psGroupInherit.executeUpdate();
 
-			psGroupInherit.setInt(1, rawGroupId);
-			psGroupInherit.setInt(2, rawGroupId);
-			psGroupInherit.executeUpdate();
+				psGroupPerm.setInt(1, rawGroupId);
+				psGroupPerm.executeUpdate();
 
-			psGroupPerm.setInt(1, rawGroupId);
-			psGroupPerm.executeUpdate();
-
-			conn.commit();
-
-			return true;
+				return true;
+			});
 		}
 	}
 

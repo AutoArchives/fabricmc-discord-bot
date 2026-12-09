@@ -34,6 +34,7 @@ import net.fabricmc.discord.bot.DiscordBot;
 import net.fabricmc.discord.bot.command.Command;
 import net.fabricmc.discord.bot.command.CommandContext;
 import net.fabricmc.discord.bot.command.CommandException;
+import net.fabricmc.discord.bot.command.mod.ActionTarget.Type;
 import net.fabricmc.discord.bot.util.DiscordUtil;
 import net.fabricmc.discord.io.Channel;
 import net.fabricmc.discord.io.DiscordException;
@@ -97,7 +98,7 @@ public final class CleanCommand extends Command {
 	}
 
 	private static int gatherActions(LongSet targetDiscordUserIds, Channel targetChannel, DiscordBot bot, Server server, User actor, List<ChannelEntry> actions) {
-		Collection<? extends Channel> targetChannels = targetChannel != null ? Collections.singletonList(targetChannel) : DiscordUtil.getTextChannels(server);
+		Collection<? extends Channel> targetChannels = targetChannel != null ? Collections.singletonList(targetChannel) : DiscordUtil.getTextChannels(server, true);
 		int count = 0;
 
 		for (Channel channel : targetChannels) {
@@ -139,8 +140,14 @@ public final class CleanCommand extends Command {
 		}
 	}
 
-	static Collection<CachedMessage> clean(int targetUserId, Channel targetChannel, String reason, DiscordBot bot, Server server, User actor) throws DiscordException {
-		LongSet targetDiscordUserIds = new LongOpenHashSet(bot.getUserHandler().getDiscordUserIds(targetUserId));
+	static Collection<CachedMessage> clean(ActionTarget target, Channel targetChannel, String reason, DiscordBot bot, Server server, User actor) throws DiscordException {
+		LongSet targetDiscordUserIds;
+
+		if (target.type() == Type.USER) {
+			targetDiscordUserIds = new LongOpenHashSet(bot.getUserHandler().getDiscordUserIds(target.userId()));
+		} else {
+			targetDiscordUserIds = LongSet.of(target.discordUserId());
+		}
 
 		List<ChannelEntry> actions = new ArrayList<>();
 		int count = gatherActions(targetDiscordUserIds, targetChannel, bot, server, actor, actions);

@@ -18,6 +18,7 @@ package net.fabricmc.discord.io;
 
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.ToLongFunction;
 
@@ -39,25 +40,55 @@ public final class Wrapper<O, W extends Entity> {
 		this.idGetter = idGetter;
 	}
 
-	public synchronized W wrap(O orig, Function<O, W> wrapperCreator) {
+	public W wrap(O orig, Function<O, W> wrapperCreator) {
+		return wrap(orig, wrapperCreator, null);
+	}
+
+	public synchronized W wrap(O orig, Function<O, W> wrapperCreator, BiFunction<W, O, W> updater) {
 		long id = idGetter.applyAsLong(orig);
 		RefEntry<O, W> entry = idToRefs.get(id);
 		W ret;
 
 		if (entry != null) {
+			O prev = null;
+			boolean changed;
+
 			if (entry.obj == null
-					|| entry.obj.get() != orig) { // orig missing/changed -> update
+					|| (prev = entry.obj.get()) != orig) { // orig missing/changed -> update
+				if (entry.obj != null) entry.obj.clear();
 				entry.obj = createRef(orig, id);
+				changed = true;
+			} else {
+				changed = false;
 			}
 
 			if (entry.wrapper == null
 					|| (ret = entry.wrapper.get()) == null) { // wrapper missing -> create
 				ret = wrapperCreator.apply(orig);
 				entry.wrapper = createRef(ret, id);
+			} else if (changed) {
+				if (updater != null) {
+					W newWrapped = updater.apply(ret, orig);
+
+					if (newWrapped != ret) {
+						entry.wrapper.clear();
+						entry.wrapper = createRef(newWrapped, id);
+						ret = newWrapped;
+					}
+				} else {
+					//LOGGER.warn("Wrapped object {} changed to {}, no updater registered to update {}", prev, entry.obj.get(), ret);
+					ret = wrapperCreator.apply(orig);
+					entry.wrapper.clear();
+					entry.wrapper = createRef(ret, id);
+				}
 			}
 		} else {
 			ret = wrapperCreator.apply(orig);
 			idToRefs.put(id, new RefEntry<>(createRef(orig, id), createRef(ret, id)));
+		}
+
+		if (ret.getId() != id) { // verify just in case
+			throw new IllegalStateException();
 		}
 
 		return ret;

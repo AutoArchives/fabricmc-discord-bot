@@ -257,6 +257,25 @@ public class ChannelImpl implements Channel {
 	}
 
 	@Override
+	public List<ChannelImpl> getThreads() {
+		if (server == null) return Collections.emptyList();
+
+		List<ServerThreadChannel> res = server.unwrap().getThreadChannels();
+		if (res.isEmpty()) return Collections.emptyList();
+
+		List<ChannelImpl> ret = new ArrayList<>();
+
+		for (ServerThreadChannel c : res) {
+			if (c.getParent() == wrapped) {
+				ret.add(wrap(c, discord, server));
+			}
+		}
+
+		return ret;
+	}
+
+
+	@Override
 	public String toString() {
 		return wrapped.toString();
 	}

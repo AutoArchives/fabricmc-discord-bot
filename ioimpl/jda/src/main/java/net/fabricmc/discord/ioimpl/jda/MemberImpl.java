@@ -23,13 +23,17 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
 import net.dv8tion.jda.api.entities.ISnowflake;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
+import net.dv8tion.jda.api.exceptions.ErrorResponseException;
+import net.dv8tion.jda.api.requests.ErrorResponse;
 
 import net.fabricmc.discord.io.Channel;
+import net.fabricmc.discord.io.DiscordException;
 import net.fabricmc.discord.io.DiscordImplUtil;
+import net.fabricmc.discord.io.InvalidMemberException;
+import net.fabricmc.discord.io.InvalidUserException;
 import net.fabricmc.discord.io.Member;
 import net.fabricmc.discord.io.Permission;
 import net.fabricmc.discord.io.Role;
@@ -135,13 +139,18 @@ public class MemberImpl implements Member {
 	}
 
 	@Override
-	public void kick(String reason) {
-		wrapped.kick().reason(reason).complete();
+	public void kick(String reason) throws InvalidMemberException {
+		try {
+			wrapped.kick().reason(reason).complete();
+		} catch (ErrorResponseException e) {
+			if (e.getErrorResponse() == ErrorResponse.UNKNOWN_MEMBER) throw new InvalidMemberException(server.getId(), wrapped.getIdLong());
+			throw e;
+		}
 	}
 
 	@Override
-	public void ban(Duration messageDeleteionTimeframe, String reason) { // JDA enforces max 7 days
-		wrapped.ban(Math.min(Integer.MAX_VALUE, (int) messageDeleteionTimeframe.getSeconds()), TimeUnit.SECONDS).reason(reason).complete();
+	public void ban(Duration messageDeleteionTimeframe, String reason) throws InvalidUserException, DiscordException { // JDA enforces max 7 days
+		server.ban(wrapped.getIdLong(), messageDeleteionTimeframe, reason);
 	}
 
 	@Override

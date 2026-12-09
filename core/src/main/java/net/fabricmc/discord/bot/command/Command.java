@@ -27,6 +27,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -67,6 +68,15 @@ public abstract class Command {
 	 * @return permission name or null if none required
 	 */
 	public String permission() {
+		return null;
+	}
+
+	/**
+	 * Get the discord permissions suitable to be able to run the command.
+	 *
+	 * @return permissions that are accepted or null if none required
+	 */
+	public Set<Permission> discordPermissions() {
 		return null;
 	}
 

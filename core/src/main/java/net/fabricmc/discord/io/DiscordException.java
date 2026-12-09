@@ -18,5 +18,21 @@ package net.fabricmc.discord.io;
 
 @SuppressWarnings("serial")
 public class DiscordException extends Exception {
+	private final int code;
 
+	public DiscordException(int code, String message) {
+		super(String.format("%d: %s", code, message));
+
+		this.code = code;
+	}
+
+	public DiscordException(int code, String message, Throwable cause) {
+		super(String.format("%d: %s", code, message), cause);
+
+		this.code = code;
+	}
+
+	public int getCode() {
+		return code;
+	}
 }

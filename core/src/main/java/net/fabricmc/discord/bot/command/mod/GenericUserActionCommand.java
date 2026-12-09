@@ -75,11 +75,11 @@ public final class GenericUserActionCommand extends Command {
 
 			String duration = type.hasDuration ? arguments.get("duration") : null;
 
-			ActionUtil.applyUserAction(type, 0, target.userId(), duration, reason, target.message(), targetMessageAction,
+			ActionUtil.applyUserAction(type, 0, ActionTarget.ofUser(target.userId()), duration, reason, target.message(), targetMessageAction,
 					notifyTarget, null,
 					context.bot(), context.server(), context.channel(), context.user(), context.userId());
 		} else {
-			ActionUtil.suspendAction(type, target.userId(), reason,
+			ActionUtil.suspendAction(type, ActionTarget.ofUser(target.userId()), reason,
 					notifyTarget, null,
 					context.bot(), context.server(), context.channel(), context.user(), context.userId());
 		}

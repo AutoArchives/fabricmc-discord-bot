@@ -41,7 +41,7 @@ public final class SlowmodeCommand extends Command {
 
 	@Override
 	public boolean run(CommandContext context, Map<String, String> arguments) throws Exception {
-		long targetChannelId = getChannel(context, arguments.get("channel")).getId();
+		ActionTarget target = ActionTarget.ofDiscordChannel(getChannel(context, arguments.get("channel")).getId());
 		String valueStr = arguments.get("value");
 		String duration;
 		int valueSec;
@@ -59,10 +59,10 @@ public final class SlowmodeCommand extends Command {
 
 		if (valueSec > 0) {
 			String extraBodyDesc = "with %s delay".formatted(FormatUtil.formatDuration(valueSec * 1000));
-			ActionUtil.applyChannelAction(ChannelActionType.SLOWMODE, valueSec, targetChannelId, duration, arguments.get("reason"), extraBodyDesc,
+			ActionUtil.applyChannelAction(ChannelActionType.SLOWMODE, valueSec, target, duration, arguments.get("reason"), extraBodyDesc,
 					context.bot(), context.server(), context.channel(), context.user(), context.userId());
 		} else {
-			ActionUtil.suspendAction(ChannelActionType.SLOWMODE, targetChannelId, arguments.get("reason"),
+			ActionUtil.suspendAction(ChannelActionType.SLOWMODE, target, arguments.get("reason"),
 					false, null,
 					context.bot(), context.server(), context.channel(), context.user(), context.userId());
 		}

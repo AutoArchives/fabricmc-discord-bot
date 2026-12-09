@@ -21,6 +21,8 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import net.dv8tion.jda.api.events.GenericEvent;
 import net.dv8tion.jda.api.hooks.EventListener;
@@ -36,6 +38,8 @@ final class EventAdapter implements EventListener {
 	private final Map<Class<? extends GenericEvent>, List<EventHandler<? extends GenericEvent>>> registrations = new IdentityHashMap<>();
 	private final Map<Class<? extends GenericEvent>, EventHandler<? extends GenericEvent>[]> handlers = new ConcurrentHashMap<>();
 
+	private final ExecutorService handlerExecutor = Executors.newSingleThreadExecutor();
+
 	synchronized <E extends GenericEvent> void register(Class<E> cls, EventHandler<E> handler) {
 		registrations.computeIfAbsent(cls, ignore -> new ArrayList<>()).add(handler);
 		handlers.clear();
@@ -49,15 +53,17 @@ final class EventAdapter implements EventListener {
 		if (handlers == null) handlers = (EventHandler<GenericEvent>[]) computeHandlers(cls);
 		if (handlers.length == 0) return;
 
-		// TODO: move invocation to another thread?
+		final EventHandler<GenericEvent>[] finalHandlers = handlers;
 
-		for (EventHandler<GenericEvent> handler : handlers) {
-			try {
-				handler.handle(event);
-			} catch (Throwable t) {
-				LOGGER.error("Error handling event "+event+" in "+handler, t);
+		handlerExecutor.submit(() -> {
+			for (EventHandler<GenericEvent> handler : finalHandlers) {
+				try {
+					handler.handle(event);
+				} catch (Throwable t) {
+					LOGGER.error("Error handling event "+event+" in "+handler, t);
+				}
 			}
-		}
+		});
 	}
 
 	private synchronized EventHandler<? extends GenericEvent>[] computeHandlers(Class<? extends GenericEvent> cls) {

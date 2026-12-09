@@ -16,6 +16,9 @@
 
 package net.fabricmc.discord.bot.command.mod;
 
+import java.util.Collection;
+
+import it.unimi.dsi.fastutil.longs.LongList;
 import org.jetbrains.annotations.Nullable;
 
 import net.fabricmc.discord.bot.DiscordBot;
@@ -57,9 +60,12 @@ public interface ActionType {
 		return true;
 	}
 
-	ActivateResult activate(Server server, long targetId, boolean isDirect, long data, @Nullable String reason, DiscordBot bot) throws DiscordException;
-	void deactivate(Server server, long targetId, Long resetData, String reason, DiscordBot bot) throws DiscordException;
-	boolean isActive(Server server, long targetId, long data, DiscordBot bot);
+	ActivateResult activate(Server server, ActionTarget target, long data, @Nullable String reason, DiscordBot bot) throws DiscordException;
+	void deactivate(Server server, ActionTarget target, Long resetData, String reason, DiscordBot bot) throws DiscordException;
+	boolean isActive(Server server, ActionTarget target, long data, DiscordBot bot);
+
+	ActivateResult reactivate(Server server, Collection<ActionReactivationData> actions, DiscordBot bot) throws DiscordException;
+	record ActionReactivationData(long targetDiscordId, long data, @Nullable String reason) { }
 
 	/**
 	 * Compare two data values to determine precedence.
@@ -110,5 +116,5 @@ public interface ActionType {
 		}
 	}
 
-	public record ActivateResult(boolean applicable, int targets, Long resetData) { }
+	public record ActivateResult(boolean applicable, LongList targetedDiscordIds, LongList invalidTargetDiscordIds, Long resetData) { }
 }
